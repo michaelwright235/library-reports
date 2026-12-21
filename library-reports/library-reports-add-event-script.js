@@ -8,6 +8,68 @@ document.addEventListener("DOMContentLoaded", () => {
     const addEventBtn = document.querySelector("#addEventBtn");
 
     jQuery("#datepicker").datepicker({ dateFormat: "yy-mm-dd", maxDate: 0 });
+    initializeEmojiPicker();
+
+    function initializeEmojiPicker() {
+        const description = document.getElementById('eventDescription');
+        const dialog = document.getElementById('lr-emoji-dialog');
+        const status = document.getElementById('lr-emoji-status');
+        const container = document.getElementById('lr-emoji-picker');
+
+        const pickerUrl = new URL(dialog.dataset.pickerUrl, document.baseURI);
+        let pickerLoad;
+        let insertEmoji;
+
+        dialog.addEventListener('library-reports-open-emoji', openPicker);
+        window.QTags?.addButton('library_reports_emoji', 'Эмоджи', openPicker, '', '', 'Вставить эмоджи', 0, description.id);
+
+        function openPicker() {
+            const editor = window.tinyMCE?.get(description.id);
+            if (editor && !editor.isHidden()) {
+                const bookmark = editor.selection.getBookmark(2, true);
+                insertEmoji = (emoji) => {
+                    editor.focus();
+                    editor.selection.moveToBookmark(bookmark);
+                    editor.insertContent(emoji);
+                };
+            } else {
+                const { selectionStart, selectionEnd } = description;
+                insertEmoji = (emoji) => {
+                    description.setRangeText(emoji, selectionStart, selectionEnd, 'end');
+                    description.focus();
+                    description.dispatchEvent(new Event('input', { bubbles: true }));
+                };
+            }
+
+            dialog.showModal();
+            if (pickerLoad) {
+                return;
+            }
+
+            status.textContent = 'Загрузка эмоджи…';
+            pickerLoad = Promise.all([
+                import(pickerUrl.href),
+                import(new URL('i18n/ru_RU.js', pickerUrl).href)
+            ]).then(([, { default: translation }]) => {
+                const picker = document.createElement('emoji-picker');
+                picker.classList.add('light');
+                picker.locale = 'ru';
+                picker.i18n = translation;
+                picker.dataSource = new URL('ru.json', pickerUrl).href;
+                picker.addEventListener('emoji-click', ({ detail }) => {
+                    if (dialog.open && detail.unicode) {
+                        dialog.close();
+                        insertEmoji(detail.unicode);
+                    }
+                });
+                container.appendChild(picker);
+                status.hidden = true;
+            }).catch(() => {
+                status.textContent = 'Не удалось загрузить эмоджи. Закройте окно и попробуйте ещё раз.';
+                pickerLoad = null;
+            });
+        }
+    }
 
     /* Выбор главной фотографии */
     const selectMainImageFrame = wp.media({

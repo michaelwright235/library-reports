@@ -2,6 +2,7 @@
 
 class LibraryReportsAddEvent
 {
+    const EMOJI_EDITOR_PLUGIN = 'library_reports_emoji';
     const PAGE_NAME = 'library-reports-add-event';
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
@@ -55,6 +56,25 @@ class LibraryReportsAddEvent
                 background-color: #fff;
                 cursor: pointer;
             }
+
+            #lr-emoji-dialog {
+                color-scheme: only light;
+                background-color: #fff;
+                color: #1d2327;
+                padding: 12px;
+                border: 1px solid #c3c4c7;
+                border-radius: 6px;
+            }
+
+            #lr-emoji-dialog emoji-picker {
+                --width: min(340px, calc(100vw - 56px));
+                --height: min(400px, calc(100vh - 100px));
+            }
+
+            #lr-emoji-dialog form {
+                margin-top: 12px;
+                text-align: right;
+            }
         </style>
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
@@ -82,7 +102,7 @@ class LibraryReportsAddEvent
                         <td><input type="text" autocomplete="off" name="eventName" id="eventName" style="width:100%"></td>
                     </tr>
                     <tr>
-                        <th scope="row"><label for="editorid">Описание</label></th>
+                        <th scope="row"><label for="eventDescription">Описание</label></th>
                         <td>
                             <?php
                             wp_editor('', 'eventDescription', array(
@@ -98,7 +118,7 @@ class LibraryReportsAddEvent
                                     'menubar'  => false,
                                     'wpautop'  => true,
                                     'indent'   => false,
-                                    'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink'
+                                    'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink, ' . self::EMOJI_EDITOR_PLUGIN
                                 ),
                                 'quicktags'     => true,
                                 'drag_drop_upload' => false
@@ -138,7 +158,14 @@ class LibraryReportsAddEvent
                 submit_button('Добавить мероприятие', 'primary', 'addEventBtn');
                 ?>
             </form>
-
+            <dialog id="lr-emoji-dialog" aria-label="Выбор эмоджи"
+                data-picker-url="<?php echo esc_url(plugins_url('vendor/emoji-picker-element/picker.js', __FILE__)); ?>">
+                <p id="lr-emoji-status" role="status">Загрузка эмоджи…</p>
+                <div id="lr-emoji-picker"></div>
+                <form method="dialog">
+                    <button class="button" autofocus>Закрыть</button>
+                </form>
+            </dialog>
         </div>
 <?php
     }
@@ -285,6 +312,20 @@ class LibraryReportsAddEvent
         );
     }
 
+    public static function register_emoji_editor_plugin($plugins, $editor_id)
+    {
+        if ($editor_id === 'eventDescription') {
+            $script = 'library-reports-emoji-editor.js';
+            $plugins[self::EMOJI_EDITOR_PLUGIN] = add_query_arg(
+                'ver',
+                (string) filemtime(__DIR__ . '/' . $script),
+                plugins_url($script, __FILE__)
+            );
+        }
+
+        return $plugins;
+    }
+
     public static function enqueue_styles_scripts()
     {
         wp_enqueue_media();
@@ -294,8 +335,9 @@ class LibraryReportsAddEvent
         wp_enqueue_script(
             'library_report_script',
             plugins_url($script, __FILE__),
-            [],
-            (string) filemtime(__DIR__ . '/' . $script)
+            ['quicktags'],
+            (string) filemtime(__DIR__ . '/' . $script),
+            true
         );
     }
 }
@@ -304,6 +346,7 @@ add_action('admin_menu', array('LibraryReportsAddEvent', 'create_menu'));
 
 if (isset($_GET['page']) && $_GET['page'] == LibraryReportsAddEvent::PAGE_NAME) {
     add_action('admin_enqueue_scripts', array('LibraryReportsAddEvent', 'enqueue_styles_scripts'));
+    add_filter('mce_external_plugins', array('LibraryReportsAddEvent', 'register_emoji_editor_plugin'), 10, 2);
 }
 
 if (wp_doing_ajax()) {
