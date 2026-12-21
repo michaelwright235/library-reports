@@ -323,6 +323,58 @@ class LibraryReportsCommon
         wp_mail($email, $subject, $content);
     }
 
+    public static function format_publication_description(string $description, array $extra_tags = []): string
+    {
+        $description = preg_replace('~<br\b[^>]*>~i', "\n", $description);
+        $description = preg_replace('~</(?:p|div|blockquote|h[1-6])\s*>~i', "$0\n", $description);
+        $tags = array_fill_keys(array_merge([
+            'b', 'strong', 'i', 'em', 'u', 'ins', 's', 'del', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li'
+        ], $extra_tags), []);
+        $tags['a'] = ['href' => true];
+
+        $description = wp_kses($description, $tags, ['http', 'https']);
+
+        return trim(self::format_lists($description));
+    }
+
+    private static function format_lists(string $description): string
+    {
+        $parts = preg_split('~[ \t\r\n]*(</?(?:ul|ol|li)\s*>)[ \t\r\n]*~i', $description, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $list_numbers = [];
+        $text = '';
+
+        foreach ($parts as $index => $part) {
+            if ($index % 2 === 0) {
+                $text .= $part;
+                continue;
+            }
+
+            $tag = strtolower(trim($part, "<>/ \t\r\n"));
+            $closing = $part[1] === '/';
+            if ($tag !== 'li') {
+                if (!$closing) {
+                    $list_numbers[] = $tag === 'ol' ? 1 : null;
+                    continue;
+                }
+                array_pop($list_numbers);
+            }
+
+            if ($text !== '' && substr($text, -1) !== "\n") {
+                $text .= "\n";
+            }
+            if ($tag === 'li' && !$closing) {
+                $level = count($list_numbers) - 1;
+                $marker = '•';
+                if (isset($list_numbers[$level])) {
+                    $marker = $list_numbers[$level]++ . '.';
+                }
+                $text .= str_repeat("\u{00a0}", 2 * max($level, 0)) . $marker . ' ';
+            }
+        }
+
+        return $text;
+    }
+
     /**
      * Возвращает HTML версию уведомления WordPress
      *

@@ -87,6 +87,39 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById("libraries").value = createJSON();
     });
 
+    const telegramCheck = document.getElementById("lr-telegram-check");
+    const telegramStatus = document.getElementById("lr-telegram-check-status");
+    const telegramFields = [...form.querySelectorAll("[data-telegram-setting]")];
+    for (const field of telegramFields) {
+        field.addEventListener("input", () => { telegramStatus.textContent = ""; });
+    }
+
+    telegramCheck.addEventListener("click", async () => {
+        const body = new FormData();
+        body.set("action", telegramCheck.dataset.action);
+        body.set("_ajax_nonce", telegramCheck.dataset.nonce);
+        for (const field of telegramFields) {
+            body.set(field.name, field.value);
+        }
+
+        telegramCheck.disabled = true;
+        telegramStatus.textContent = "Проверяем подключение…";
+        const fallback = "Не удалось получить результат проверки. Обновите страницу и попробуйте ещё раз.";
+        let message = fallback;
+        try {
+            const response = await fetch(ajaxurl, { method: "POST", body });
+            const result = await response.json();
+            if (typeof result?.data === "string") {
+                message = result.data;
+            }
+        } catch {
+            message = fallback;
+        } finally {
+            telegramCheck.disabled = false;
+            telegramStatus.textContent = telegramFields.every((field) => field.value === body.get(field.name)) ? message : "";
+        }
+    });
+
     document.getElementById('library_plus_btn').addEventListener("click", () => addLine());
     initTable();
 });

@@ -16,6 +16,8 @@ require_once(__DIR__ . '/library-reports-export.php');
 require_once(__DIR__ . '/library-reports-add-event.php');
 require_once(__DIR__ . '/library-reports-settings.php');
 require_once(__DIR__ . '/library-reports-max.php');
+require_once(__DIR__ . '/library-reports-telegram-mtproxy.php');
+require_once(__DIR__ . '/library-reports-telegram.php');
 require_once(__DIR__ . '/library-reports-db.php');
 require_once(__DIR__ . '/library-reports-common.php');
 

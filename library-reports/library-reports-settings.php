@@ -9,6 +9,12 @@ class LibraryReportsSettings
     const SETTINGS_OPT_EDIT_TIME = 'library_reports_edit_time';
     const SETTINGS_OPT_MAX_TOKEN = 'library_reports_max_token';
     const SETTINGS_OPT_MAX_CHANNEL_ID = 'library_reports_max_channel_id';
+    const SETTINGS_OPT_TELEGRAM_TOKEN = 'library_reports_telegram_token';
+    const SETTINGS_OPT_TELEGRAM_CHANNEL_ID = 'library_reports_telegram_channel_id';
+    const SETTINGS_OPT_TELEGRAM_PROXY = 'library_reports_telegram_proxy';
+    const SETTINGS_OPT_TELEGRAM_API_ID = 'library_reports_telegram_api_id';
+    const SETTINGS_OPT_TELEGRAM_API_HASH = 'library_reports_telegram_api_hash';
+    const TELEGRAM_CHECK_ACTION = 'library_reports_check_telegram';
     const SETTINGS_IMPORT_ACTION = 'library_reports_import';
 
     public static function create_menu()
@@ -163,6 +169,195 @@ class LibraryReportsSettings
             'sanitize_callback' => array('LibraryReportsSettings', 'sanitize_max_channel_id'),
             'default' => ''
         ));
+
+        $telegram_section = 'library-reports-telegram-section';
+        add_settings_section($telegram_section, 'Публикация в Telegram', null, self::SETTINGS_PAGE);
+
+        foreach (self::telegram_fields() as $option => [$label, $sanitize, $description]) {
+            add_settings_field($option, $label, [self::class, 'telegram_field_callback'], self::SETTINGS_PAGE, $telegram_section, [
+                'label_for' => $option,
+                'description' => $description
+            ]);
+            register_setting(self::SETTINGS_PAGE, $option, [
+                'type' => 'string',
+                'sanitize_callback' => [self::class, $sanitize],
+                'default' => ''
+            ]);
+        }
+        add_settings_field(
+            self::TELEGRAM_CHECK_ACTION,
+            'Подключение',
+            [self::class, 'telegram_check_callback'],
+            self::SETTINGS_PAGE,
+            $telegram_section
+        );
+    }
+
+    private static function telegram_fields(): array
+    {
+        return [
+            self::SETTINGS_OPT_TELEGRAM_TOKEN => [
+                'Токен бота Telegram',
+                'sanitize_telegram_token',
+                'Токен бота, выданный @BotFather.'
+            ],
+            self::SETTINGS_OPT_TELEGRAM_CHANNEL_ID => [
+                'ID канала Telegram',
+                'sanitize_telegram_channel_id',
+                'Числовой ID канала или @username публичного канала. Добавьте бота в администраторы канала с правом публиковать сообщения.'
+            ],
+            self::SETTINGS_OPT_TELEGRAM_PROXY => [
+                'Прокси-сервер Telegram (необязательно)',
+                'sanitize_telegram_proxy',
+                'Для MTProxy вставьте ссылку tg://proxy или https://t.me/proxy с параметрами server, port и secret. Для HTTP, HTTPS и SOCKS5 укажите URL с портом. Пустое поле оставляет стандартное подключение WordPress.'
+            ],
+            self::SETTINGS_OPT_TELEGRAM_API_ID => [
+                'Telegram api_id',
+                'sanitize_telegram_api_id',
+                'Для MTProxy укажите api_id приложения из my.telegram.org/apps.'
+            ],
+            self::SETTINGS_OPT_TELEGRAM_API_HASH => [
+                'Telegram api_hash',
+                'sanitize_telegram_api_hash',
+                'Для MTProxy укажите api_hash того же приложения.'
+            ]
+        ];
+    }
+
+    public static function ajax_check_telegram()
+    {
+        if (!current_user_can('manage_options') || !check_ajax_referer(self::TELEGRAM_CHECK_ACTION, '_ajax_nonce', false)) {
+            wp_send_json_error('Обновите страницу настроек и попробуйте ещё раз.', 403);
+        }
+
+        $values = [];
+        foreach (self::telegram_fields() as $option => [, $sanitize]) {
+            $value = $_POST[$option] ?? '';
+            if (!is_string($value)) {
+                wp_send_json_error('Проверьте значения полей Telegram.', 400);
+            }
+            $value = self::$sanitize(wp_unslash($value), true);
+            if (is_wp_error($value)) {
+                wp_send_json_error($value->get_error_message(), 400);
+            }
+            $values[$option] = $value;
+        }
+
+        $result = LibraryReportsTelegram::check_connection(
+            $values[self::SETTINGS_OPT_TELEGRAM_TOKEN],
+            $values[self::SETTINGS_OPT_TELEGRAM_CHANNEL_ID],
+            $values[self::SETTINGS_OPT_TELEGRAM_PROXY],
+            $values[self::SETTINGS_OPT_TELEGRAM_API_ID],
+            $values[self::SETTINGS_OPT_TELEGRAM_API_HASH]
+        );
+        if (is_wp_error($result)) {
+            wp_send_json_error($result->get_error_message());
+        }
+        wp_send_json_success('Подключение работает. У бота есть право публиковать сообщения в канале.');
+    }
+
+    public static function sanitize_telegram_token($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && !preg_match('/\A[0-9]+:[A-Za-z0-9_-]+\z/', $value)) {
+            return self::telegram_setting_error(self::SETTINGS_OPT_TELEGRAM_TOKEN, 'Введите токен бота Telegram, выданный @BotFather.', $checking);
+        }
+        return $value;
+    }
+
+    public static function sanitize_telegram_channel_id($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && !preg_match('/\A(?:-?[1-9][0-9]{0,18}|@[A-Za-z0-9_]+)\z/', $value)) {
+            return self::telegram_setting_error(self::SETTINGS_OPT_TELEGRAM_CHANNEL_ID, 'Введите числовой ID канала Telegram или @username.', $checking);
+        }
+        return $value;
+    }
+
+    public static function sanitize_telegram_proxy($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value === '') {
+            return '';
+        }
+        if (LibraryReportsTelegramMtProxy::parse_link($value) !== null) {
+            return $value;
+        }
+
+        $url = wp_parse_url($value);
+        $host = $url['host'] ?? '';
+        $valid_host = filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+            || (preg_match('/\A\[([a-f0-9:.]+)\]\z/i', $host, $ipv6)
+                && filter_var($ipv6[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6));
+        if (!preg_match('/\A[!-~]+\z/', $value)
+            || !in_array($url['scheme'] ?? '', ['http', 'https', 'socks5', 'socks5h'], true)
+            || !$valid_host || empty($url['port'])
+            || !in_array($url['path'] ?? '', ['', '/'], true)
+            || isset($url['query']) || isset($url['fragment'])) {
+            return self::telegram_setting_error(
+                self::SETTINGS_OPT_TELEGRAM_PROXY,
+                'Введите ссылку MTProxy с параметрами server, port и secret или URL HTTP, HTTPS либо SOCKS5 с портом.',
+                $checking
+            );
+        }
+        return rtrim($value, '/');
+    }
+
+    public static function sanitize_telegram_api_id($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && (!preg_match('/\A[1-9][0-9]{0,9}\z/', $value) || (float) $value > 2147483647)) {
+            return self::telegram_setting_error(self::SETTINGS_OPT_TELEGRAM_API_ID, 'Введите числовой api_id приложения Telegram.', $checking);
+        }
+        return $value;
+    }
+
+    public static function sanitize_telegram_api_hash($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && !preg_match('/\A[0-9a-f]{32}\z/i', $value)) {
+            return self::telegram_setting_error(
+                self::SETTINGS_OPT_TELEGRAM_API_HASH,
+                'Введите api_hash приложения Telegram из 32 шестнадцатеричных символов.',
+                $checking
+            );
+        }
+        return strtolower($value);
+    }
+
+    private static function telegram_setting_error(string $option, string $message, bool $checking)
+    {
+        $code = $option . '_invalid';
+        if ($checking) {
+            return new WP_Error($code, $message);
+        }
+        add_settings_error('library_reports_messages', $code, $message);
+        return get_option($option, '');
+    }
+
+    public static function telegram_field_callback(array $args)
+    {
+        $option = $args['label_for'];
+    ?>
+        <input type="text" class="regular-text"
+            name="<?php echo esc_attr($option); ?>" id="<?php echo esc_attr($option); ?>"
+            value="<?php echo esc_attr(get_option($option, '')); ?>"
+            autocomplete="off" autocapitalize="off" spellcheck="false" data-telegram-setting
+            aria-describedby="<?php echo esc_attr($option); ?>-description" />
+        <p class="description" id="<?php echo esc_attr($option); ?>-description"><?php echo esc_html($args['description']); ?></p>
+    <?php
+    }
+
+    public static function telegram_check_callback()
+    {
+    ?>
+        <button type="button" class="button" id="lr-telegram-check"
+            data-action="<?php echo esc_attr(self::TELEGRAM_CHECK_ACTION); ?>"
+            data-nonce="<?php echo esc_attr(wp_create_nonce(self::TELEGRAM_CHECK_ACTION)); ?>">
+            Проверить подключение
+        </button>
+        <p id="lr-telegram-check-status" class="description" role="status"></p>
+    <?php
     }
 
     public static function sanitize_max_token($value)
@@ -302,12 +497,14 @@ class LibraryReportsSettings
     public static function enqueue_styles_scripts()
     {
         wp_enqueue_style('library-reports-style', plugins_url('library-reports/library-reports-styles.css'));
-        wp_enqueue_script('library_report_script', plugins_url('library-reports/library-reports-settings-script.js'));
+        $script = 'library-reports-settings-script.js';
+        wp_enqueue_script('library_report_script', plugins_url($script, __FILE__), [], (string) filemtime(__DIR__ . '/' . $script));
     }
 }
 
 add_action('admin_menu', array('LibraryReportsSettings', 'create_menu'));
 add_action('admin_init', array('LibraryReportsSettings', 'init_settings'));
+add_action('wp_ajax_' . LibraryReportsSettings::TELEGRAM_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_telegram']);
 
 add_action('admin_post_' . LibraryReportsSettings::SETTINGS_IMPORT_ACTION, function () {
     if (count($_FILES) === 1 && $_FILES['importReportsFile']) {

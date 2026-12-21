@@ -1,0 +1,15 @@
+{
+    "name": "michaelwright235/library-reports",
+    "description": "Optional MTProxy transport for the Library Reports WordPress plugin",
+    "license": "MIT",
+    "require": {
+        "danog/madelineproto": "^8.11"
+    },
+    "config": {
+        "vendor-dir": "vendor/mtproxy",
+        "platform": {
+            "php": "8.2.4",
+            "php-64bit": "8.2.4"
+        }
+    }
+}

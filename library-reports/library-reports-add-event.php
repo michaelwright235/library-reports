@@ -151,6 +151,16 @@ class LibraryReportsAddEvent
                             </label>
                         </td>
                     </tr>
+                    <tr>
+                        <th scope="row">Публикация в Telegram</th>
+                        <td>
+                            <label for="duplicateInTelegram">
+                                <input type="checkbox" name="duplicateInTelegram" id="duplicateInTelegram" value="1"
+                                    <?php checked(LibraryReportsTelegram::is_configured()); ?> />
+                                Дублировать мероприятие в канале Telegram
+                            </label>
+                        </td>
+                    </tr>
                 </table>
                 <input type="hidden" name="action" value="<?php echo self::ADD_EVENT_ACTION ?>" />
                 <?php
@@ -284,31 +294,41 @@ class LibraryReportsAddEvent
         $permalink = get_post_permalink($result);
         $link = esc_url($permalink);
         $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
-        $max_failed = false;
+        $publication_failed = false;
+        $publishers = [
+            'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
+            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram']
+        ];
 
-        if (($_POST['duplicateInMax'] ?? '') === '1') {
-            $max_result = LibraryReportsMax::publish_event(
+        foreach ($publishers as $field => [$publisher, $channel]) {
+            if (($_POST[$field] ?? '') !== '1') {
+                continue;
+            }
+
+            $publication = $publisher::publish_event(
                 wp_unslash($post_title),
                 wp_unslash($event_description),
                 $image_urls,
                 $permalink
             );
-            $max_failed = is_wp_error($max_result);
-            if ($max_failed) {
-                $notification .= '<br>' . esc_html($max_result->get_error_message());
-            } else {
-                $notification .= '<br>Мероприятие опубликовано в канале MAX.';
-                if (count($image_urls) > LibraryReportsMax::MAX_ATTACHMENTS) {
-                    $notification .= sprintf(
-                        '<br><strong>Внимание.</strong> В MAX прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
-                        LibraryReportsMax::MAX_ATTACHMENTS
-                    );
-                }
+            if (is_wp_error($publication)) {
+                $publication_failed = true;
+                $notification .= '<br>' . esc_html($publication->get_error_message());
+                continue;
+            }
+
+            $notification .= "<br>Мероприятие опубликовано в канале $channel.";
+            if (count($image_urls) > $publisher::MAX_ATTACHMENTS) {
+                $notification .= sprintf(
+                    '<br><strong>Внимание.</strong> В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
+                    $channel,
+                    $publisher::MAX_ATTACHMENTS
+                );
             }
         }
 
         wp_send_json_success(
-            LibraryReportsCommon::get_wp_notification($notification, $max_failed)
+            LibraryReportsCommon::get_wp_notification($notification, $publication_failed)
         );
     }
 
