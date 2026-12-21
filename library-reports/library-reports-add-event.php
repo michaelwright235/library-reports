@@ -161,6 +161,16 @@ class LibraryReportsAddEvent
                             </label>
                         </td>
                     </tr>
+                    <tr>
+                        <th scope="row">Заголовок в мессенджерах</th>
+                        <td>
+                            <input type="hidden" name="includeMessengerTitle" value="0" />
+                            <label for="includeMessengerTitle">
+                                <input type="checkbox" name="includeMessengerTitle" id="includeMessengerTitle" value="1" checked />
+                                Добавлять название мероприятия в MAX и Telegram
+                            </label>
+                        </td>
+                    </tr>
                 </table>
                 <input type="hidden" name="action" value="<?php echo self::ADD_EVENT_ACTION ?>" />
                 <?php
@@ -295,6 +305,7 @@ class LibraryReportsAddEvent
         $link = esc_url($permalink);
         $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
         $publication_failed = false;
+        $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
         $publishers = [
             'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
             'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram']
@@ -306,7 +317,7 @@ class LibraryReportsAddEvent
             }
 
             $publication = $publisher::publish_event(
-                wp_unslash($post_title),
+                $publication_title,
                 wp_unslash($event_description),
                 $image_urls,
                 $permalink

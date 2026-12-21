@@ -6,7 +6,7 @@ class LibraryReportsMax
     const MAX_TEXT_LENGTH = 4000;
     const MAX_ATTACHMENTS = 12;
 
-    public static function publish_event(string $title, string $description, array $image_urls, string $event_url)
+    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url)
     {
         $token = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_TOKEN, '');
         $channel_id = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_CHANNEL_ID, '');
@@ -14,14 +14,14 @@ class LibraryReportsMax
             return new WP_Error('max_settings_missing', 'Для публикации в MAX укажите API-ключ и ID канала в настройках.');
         }
 
-        $text = '<b>' . esc_html($title) . "</b>\n\n"
+        $text = ($title === null ? '' : '<b>' . esc_html($title) . "</b>\n\n")
             . LibraryReportsCommon::format_publication_description($description, ['mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
         if (count($image_urls) > self::MAX_ATTACHMENTS) {
             $gallery_url = esc_url($event_url, ['http', 'https']);
             if ($gallery_url === '') {
                 return new WP_Error('max_event_url_missing', 'Не удалось получить ссылку на страницу мероприятия для публикации в MAX.');
             }
-            $text .= "\n\n" . '<a href="' . $gallery_url . '">Все фотографии</a>';
+            $text .= ($text === '' ? '' : "\n\n") . '<a href="' . $gallery_url . '">Все фотографии</a>';
         }
 
         if (!preg_match('/\A.{0,' . self::MAX_TEXT_LENGTH . '}\z/su', $text)) {

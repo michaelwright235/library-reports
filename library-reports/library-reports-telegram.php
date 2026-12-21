@@ -13,20 +13,20 @@ class LibraryReportsTelegram
             && get_option(LibraryReportsSettings::SETTINGS_OPT_TELEGRAM_CHANNEL_ID, '') !== '';
     }
 
-    public static function publish_event(string $title, string $description, array $image_urls, string $event_url)
+    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url)
     {
         if (!self::is_configured()) {
             return new WP_Error('telegram_settings_missing', 'Для публикации в Telegram укажите токен бота и ID канала в настройках.');
         }
 
-        $text = '<b>' . esc_html($title) . "</b>\n\n"
+        $text = ($title === null ? '' : '<b>' . esc_html($title) . "</b>\n\n")
             . LibraryReportsCommon::format_publication_description($description, ['strike']);
         if (count($image_urls) > self::MAX_ATTACHMENTS) {
             $gallery_url = esc_url($event_url, ['http', 'https']);
             if ($gallery_url === '') {
                 return new WP_Error('telegram_event_url_missing', 'Не удалось получить ссылку на галерею для публикации в Telegram.');
             }
-            $text .= "\n\n" . '<a href="' . $gallery_url . '">Все фотографии</a>';
+            $text .= ($text === '' ? '' : "\n\n") . '<a href="' . $gallery_url . '">Все фотографии</a>';
         }
 
         // Telegram accepts numeric entities and only four named entities in HTML posts.
@@ -34,9 +34,10 @@ class LibraryReportsTelegram
             return htmlspecialchars(html_entity_decode($match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8'), ENT_QUOTES, 'UTF-8');
         }, $text);
         $plain_text = html_entity_decode(wp_strip_all_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        if (!preg_match('/\A.{1,' . self::MAX_TEXT_LENGTH . '}\z/su', $plain_text)) {
+        if (!preg_match('/\A.{0,' . self::MAX_TEXT_LENGTH . '}\z/su', $plain_text)) {
             return new WP_Error('telegram_text_too_long', 'Для публикации в Telegram сократите название и описание до 4096 символов.');
         }
+        $has_text = preg_match('/[^\s\p{Z}]/u', $plain_text) === 1;
 
         $media = [];
         foreach (array_slice($image_urls, 0, self::MAX_ATTACHMENTS) as $image_url) {
@@ -44,6 +45,9 @@ class LibraryReportsTelegram
                 return new WP_Error('telegram_image_url_missing', 'Для публикации в Telegram фотографии должны быть доступны по прямым ссылкам.');
             }
             $media[] = ['type' => 'photo', 'media' => $image_url];
+        }
+        if (!$has_text && !$media) {
+            return new WP_Error('telegram_text_missing', 'Для публикации в Telegram добавьте текст или фотографии.');
         }
 
         $token = get_option(LibraryReportsSettings::SETTINGS_OPT_TELEGRAM_TOKEN);
@@ -67,11 +71,11 @@ class LibraryReportsTelegram
                 'link_preview_options' => ['is_disabled' => true]
             ]);
         }
-        if (!preg_match('/\A.{1,' . self::MAX_CAPTION_LENGTH . '}\z/su', $plain_text)) {
+        if ($has_text && !preg_match('/\A.{1,' . self::MAX_CAPTION_LENGTH . '}\z/su', $plain_text)) {
             return $send('sendRichMessage', $payload + ['rich_message' => self::rich_message($text, $media)]);
         }
 
-        $caption = ['caption' => $text, 'parse_mode' => 'HTML'];
+        $caption = $has_text ? ['caption' => $text, 'parse_mode' => 'HTML'] : [];
         if (count($media) === 1) {
             return $send('sendPhoto', $payload + ['photo' => $media[0]['media']] + $caption);
         }
