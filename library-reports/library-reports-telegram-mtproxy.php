@@ -7,6 +7,7 @@ use danog\MadelineProto\Logger;
 use danog\MadelineProto\ParseMode;
 use danog\MadelineProto\PeerNotInDbException;
 use danog\MadelineProto\RPCErrorException;
+use danog\MadelineProto\RichParseMode;
 use danog\MadelineProto\Settings;
 use danog\MadelineProto\Stream\MTProtoTransport\ObfuscatedStream;
 
@@ -194,11 +195,27 @@ class LibraryReportsTelegramMtProxy
                     parse_mode: ParseMode::HTML,
                     cancellation: $cancellation
                 );
+            } elseif ($method === 'sendRichMessage') {
+                if (!method_exists($this->client, 'sendRichMessage')) {
+                    return new WP_Error('telegram_mtproxy_rich_message_unavailable', 'Для отправки длинного текста вместе с фотографиями обновите зависимости плагина Telegram.');
+                }
+                $message = $payload['rich_message'];
+                $bindings = [];
+                foreach ($message['media'] as $binding) {
+                    $bindings[$binding['id']] = self::download_photo($binding['media']['media'], $deadline, $files);
+                }
+                $this->client->sendRichMessage(
+                    peer: $peer,
+                    message: $message['html'],
+                    parseMode: RichParseMode::HTML,
+                    media: $bindings,
+                    cancellation: $cancellation
+                );
             } elseif ($method === 'sendPhoto') {
-                $photo = self::download_photo($payload['photo'], $deadline, $files);
+                $file = self::download_photo($payload['photo'], $deadline, $files);
                 $this->client->messages->sendMedia(
                     peer: $peer,
-                    media: $photo,
+                    media: ['_' => 'inputMediaUploadedPhoto', 'file' => $file],
                     message: $payload['caption'] ?? '',
                     parse_mode: ParseMode::HTML,
                     cancellation: $cancellation
@@ -208,7 +225,10 @@ class LibraryReportsTelegramMtProxy
                 foreach ($payload['media'] as $item) {
                     $album[] = [
                         '_' => 'inputSingleMedia',
-                        'media' => self::download_photo($item['media'], $deadline, $files),
+                        'media' => [
+                            '_' => 'inputMediaUploadedPhoto',
+                            'file' => self::download_photo($item['media'], $deadline, $files)
+                        ],
                         'message' => $item['caption'] ?? '',
                         'parse_mode' => ParseMode::HTML
                     ];
@@ -227,7 +247,7 @@ class LibraryReportsTelegramMtProxy
         }
     }
 
-    private static function download_photo(string $url, float $deadline, array &$files): array
+    private static function download_photo(string $url, float $deadline, array &$files): LocalFile
     {
         $remaining = (int) floor($deadline - microtime(true));
         if ($remaining < 1) {
@@ -238,6 +258,6 @@ class LibraryReportsTelegramMtProxy
             throw new RuntimeException('Photo download failed.');
         }
         $files[] = $file;
-        return ['_' => 'inputMediaUploadedPhoto', 'file' => new LocalFile($file)];
+        return new LocalFile($file);
     }
 }

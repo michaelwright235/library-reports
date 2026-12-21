@@ -60,37 +60,39 @@ class LibraryReportsTelegram
         }
 
         $payload = ['chat_id' => get_option(LibraryReportsSettings::SETTINGS_OPT_TELEGRAM_CHANNEL_ID)];
-        $text_sent = false;
-        $caption = [];
-        if (!$media || !preg_match('/\A.{1,' . self::MAX_CAPTION_LENGTH . '}\z/su', $plain_text)) {
-            $result = $send('sendMessage', $payload + [
+        if (!$media) {
+            return $send('sendMessage', $payload + [
                 'text' => $text,
                 'parse_mode' => 'HTML',
                 'link_preview_options' => ['is_disabled' => true]
             ]);
-            if (is_wp_error($result) || !$media) {
-                return $result;
-            }
-            $text_sent = true;
-        } else {
-            $caption = ['caption' => $text, 'parse_mode' => 'HTML'];
+        }
+        if (!preg_match('/\A.{1,' . self::MAX_CAPTION_LENGTH . '}\z/su', $plain_text)) {
+            return $send('sendRichMessage', $payload + ['rich_message' => self::rich_message($text, $media)]);
         }
 
+        $caption = ['caption' => $text, 'parse_mode' => 'HTML'];
         if (count($media) === 1) {
-            $result = $send('sendPhoto', $payload + ['photo' => $media[0]['media']] + $caption);
-        } else {
-            $media[0] += $caption;
-            $result = $send('sendMediaGroup', $payload + ['media' => $media]);
+            return $send('sendPhoto', $payload + ['photo' => $media[0]['media']] + $caption);
         }
 
-        if ($text_sent && is_wp_error($result)) {
-            return new WP_Error(
-                'telegram_photos_unconfirmed',
-                'Текст опубликован в Telegram. Не удалось подтвердить отправку фотографий. ' . $result->get_error_message()
-            );
-        }
+        $media[0] += $caption;
+        return $send('sendMediaGroup', $payload + ['media' => $media]);
+    }
 
-        return $result;
+    private static function rich_message(string $text, array $media): array
+    {
+        $bindings = [];
+        $photos = '';
+        foreach ($media as $index => $photo) {
+            $id = 'photo-' . ($index + 1);
+            $bindings[] = ['id' => $id, 'media' => $photo];
+            $photos .= '<img src="tg://photo?id=' . $id . '"/>';
+        }
+        if (count($bindings) > 1) {
+            $photos = '<tg-collage>' . $photos . '</tg-collage>';
+        }
+        return ['html' => wpautop($text) . $photos, 'media' => $bindings];
     }
 
     public static function check_connection(
