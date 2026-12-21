@@ -3,7 +3,9 @@ tinymce.PluginManager.add('library_reports_emoji', function (editor) {
         text: 'Эмоджи',
         tooltip: 'Вставить эмоджи',
         onclick() {
-            document.getElementById('lr-emoji-dialog').dispatchEvent(new Event('library-reports-open-emoji'));
+            document.getElementById('lr-emoji-dialog').dispatchEvent(new CustomEvent('library-reports-open-emoji', {
+                detail: editor.id
+            }));
         }
     });
 });

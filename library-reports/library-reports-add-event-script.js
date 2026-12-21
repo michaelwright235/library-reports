@@ -6,12 +6,33 @@ document.addEventListener("DOMContentLoaded", () => {
     const restImagesIds = document.querySelector("input#restImagesIds");
     const restImagesPreview = document.querySelector("div#restImagesPreview");
     const addEventBtn = document.querySelector("#addEventBtn");
+    const messengerDescriptionToggle = document.getElementById("useMessengerDescription");
+    const messengerDescriptionContainer = document.getElementById("lr-messenger-description-editor");
+    const descriptionEditors = ["eventDescription", "messengerDescription"];
+    let messengerVisualEditorStarted = false;
 
     jQuery("#datepicker").datepicker({ dateFormat: "yy-mm-dd", maxDate: 0 });
     initializeEmojiPicker();
+    messengerDescriptionToggle.addEventListener("change", syncMessengerDescription);
+    syncMessengerDescription();
+
+    function syncMessengerDescription() {
+        messengerDescriptionContainer.hidden = !messengerDescriptionToggle.checked;
+        if (messengerDescriptionContainer.hidden || messengerVisualEditorStarted) {
+            return;
+        }
+
+        const settings = window.tinyMCEPreInit?.mceInit?.messengerDescription;
+        const wrapper = document.getElementById("wp-messengerDescription-wrap");
+        if (settings && window.tinyMCE && wrapper.classList.contains("tmce-active")) {
+            messengerVisualEditorStarted = true;
+            if (!window.tinyMCE.get("messengerDescription")) {
+                window.tinyMCE.init(settings);
+            }
+        }
+    }
 
     function initializeEmojiPicker() {
-        const description = document.getElementById('eventDescription');
         const dialog = document.getElementById('lr-emoji-dialog');
         const status = document.getElementById('lr-emoji-status');
         const container = document.getElementById('lr-emoji-picker');
@@ -20,11 +41,14 @@ document.addEventListener("DOMContentLoaded", () => {
         let pickerLoad;
         let insertEmoji;
 
-        dialog.addEventListener('library-reports-open-emoji', openPicker);
-        window.QTags?.addButton('library_reports_emoji', 'Эмоджи', openPicker, '', '', 'Вставить эмоджи', 0, description.id);
+        dialog.addEventListener('library-reports-open-emoji', (event) => openPicker(event.detail));
+        for (const id of descriptionEditors) {
+            window.QTags?.addButton('library_reports_emoji', 'Эмоджи', () => openPicker(id), '', '', 'Вставить эмоджи', 0, id);
+        }
 
-        function openPicker() {
-            const editor = window.tinyMCE?.get(description.id);
+        function openPicker(id) {
+            const description = document.getElementById(id);
+            const editor = window.tinyMCE?.get(id);
             if (editor && !editor.isHidden()) {
                 const bookmark = editor.selection.getBookmark(2, true);
                 insertEmoji = (emoji) => {
@@ -167,10 +191,15 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelector("#library-reports-add-event-form").addEventListener('submit', (e) => {
         e.preventDefault();
         addEventBtn.disabled = true;
-        const editor = window.tinyMCE?.get('eventDescription');
         const body = new FormData(e.currentTarget);
-        if (editor && !editor.isHidden()) {
-            body.set('eventDescription', editor.getContent());
+        if (!messengerDescriptionToggle.checked) {
+            body.delete("messengerDescription");
+        }
+        for (const id of descriptionEditors) {
+            const editor = window.tinyMCE?.get(id);
+            if (body.has(id) && editor && !editor.isHidden()) {
+                body.set(id, editor.getContent());
+            }
         }
         fetch(ajaxurl, {
             method: "POST",
@@ -183,7 +212,11 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     function printResult(json) {
-        document.querySelector("#lr_notifications").innerHTML = json.data;
+        document.querySelector("#lr_notifications").innerHTML = json.data?.notice ?? json.data;
+        if (json.data?.showMessengerDescription) {
+            messengerDescriptionToggle.checked = true;
+            syncMessengerDescription();
+        }
         window.scroll({
             top: 0,
             left: 0,

@@ -6,17 +6,11 @@ class LibraryReportsMax
     const MAX_TEXT_LENGTH = 4000;
     const MAX_ATTACHMENTS = 12;
 
-    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url)
+    public static function prepare_event_text(?string $title, string $description, int $image_count = 0, string $event_url = '')
     {
-        $token = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_TOKEN, '');
-        $channel_id = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_CHANNEL_ID, '');
-        if ($token === '' || $channel_id === '') {
-            return new WP_Error('max_settings_missing', 'Для публикации в MAX укажите API-ключ и ID канала в настройках.');
-        }
-
         $text = ($title === null ? '' : '<b>' . esc_html($title) . "</b>\n\n")
             . LibraryReportsCommon::format_publication_description($description, ['mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
-        if (count($image_urls) > self::MAX_ATTACHMENTS) {
+        if ($image_count > self::MAX_ATTACHMENTS) {
             $gallery_url = esc_url($event_url, ['http', 'https']);
             if ($gallery_url === '') {
                 return new WP_Error('max_event_url_missing', 'Не удалось получить ссылку на страницу мероприятия для публикации в MAX.');
@@ -26,6 +20,21 @@ class LibraryReportsMax
 
         if (!preg_match('/\A.{0,' . self::MAX_TEXT_LENGTH . '}\z/su', $text)) {
             return new WP_Error('max_text_too_long', 'Для публикации в MAX сократите название и описание до 4000 символов с учётом разметки.');
+        }
+        return $text;
+    }
+
+    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url)
+    {
+        $token = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_TOKEN, '');
+        $channel_id = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_CHANNEL_ID, '');
+        if ($token === '' || $channel_id === '') {
+            return new WP_Error('max_settings_missing', 'Для публикации в MAX укажите API-ключ и ID канала в настройках.');
+        }
+
+        $text = self::prepare_event_text($title, $description, count($image_urls), $event_url);
+        if (is_wp_error($text)) {
+            return $text;
         }
         $attachments = [];
         foreach (array_slice($image_urls, 0, self::MAX_ATTACHMENTS) as $image_url) {

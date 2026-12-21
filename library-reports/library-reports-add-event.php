@@ -104,26 +104,20 @@ class LibraryReportsAddEvent
                     <tr>
                         <th scope="row"><label for="eventDescription">Описание</label></th>
                         <td>
-                            <?php
-                            wp_editor('', 'eventDescription', array(
-                                'wpautop'       => 1,
-                                'media_buttons' => 0,
-                                'textarea_name' => 'eventDescription',
-                                'textarea_rows' => 14,
-                                'teeny'         => 0,
-                                'dfw'           => 0,
-                                'tinymce'       => array(
-                                    'selector' => "#eventDescription",
-                                    'resize'   => 'vertical',
-                                    'menubar'  => false,
-                                    'wpautop'  => true,
-                                    'indent'   => false,
-                                    'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink, ' . self::EMOJI_EDITOR_PLUGIN
-                                ),
-                                'quicktags'     => true,
-                                'drag_drop_upload' => false
-                            ));
-                            ?>
+                            <?php self::render_description_editor('eventDescription'); ?>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Описание для кросспостинга</th>
+                        <td>
+                            <label for="useMessengerDescription">
+                                <input type="checkbox" name="useMessengerDescription" id="useMessengerDescription" value="1"
+                                    aria-controls="lr-messenger-description-editor" />
+                                Использовать отдельное описание для MAX, Telegram и ВКонтакте
+                            </label>
+                            <div id="lr-messenger-description-editor" hidden>
+                                <?php self::render_description_editor('messengerDescription', true); ?>
+                            </div>
                         </td>
                     </tr>
                     <tr>
@@ -198,6 +192,26 @@ class LibraryReportsAddEvent
             </dialog>
         </div>
 <?php
+    }
+
+    private static function render_description_editor(string $id, bool $defer_init = false)
+    {
+        wp_editor('', $id, [
+            'wpautop' => true,
+            'media_buttons' => false,
+            'textarea_rows' => 14,
+            'tinymce' => [
+                'selector' => '#' . $id,
+                'wp_skip_init' => $defer_init,
+                'resize' => 'vertical',
+                'menubar' => false,
+                'wpautop' => true,
+                'indent' => false,
+                'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink, ' . self::EMOJI_EDITOR_PLUGIN
+            ],
+            'quicktags' => true,
+            'drag_drop_upload' => false
+        ]);
     }
 
     public static function ajax_get_image()
@@ -288,6 +302,45 @@ class LibraryReportsAddEvent
             }
         }
 
+        $publishers = array_filter([
+            'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
+            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram'],
+            'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте']
+        ], static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
+        $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
+        $publication_description = wp_unslash($event_description);
+        $image_count = count($image_urls);
+        $needs_max_gallery = isset($publishers['duplicateInMax']) && $image_count > LibraryReportsMax::MAX_ATTACHMENTS;
+
+        $use_custom_description = ($_POST['useMessengerDescription'] ?? '') === '1';
+        if ($publishers && $use_custom_description) {
+            $custom_description = $_POST['messengerDescription'] ?? '';
+            $publication_description = is_string($custom_description) ? wp_unslash($custom_description) : '';
+            $plain_description = html_entity_decode(wp_strip_all_tags($publication_description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (!preg_match('/[^\s\p{Z}]/u', $plain_description)) {
+                self::messenger_description_error('Заполните поле «Описание для кросспостинга».');
+            }
+        }
+
+        if (isset($publishers['duplicateInMax']) || isset($publishers['duplicateInTelegram'])) {
+            // Reserve enough room for a short gallery link before WordPress assigns the post ID.
+            $validation = LibraryReportsMax::prepare_event_text(
+                $publication_title,
+                $publication_description,
+                $needs_max_gallery ? $image_count : 0,
+                $needs_max_gallery ? home_url('?p=' . PHP_INT_MAX) : ''
+            );
+            if (is_wp_error($validation)) {
+                if ($validation->get_error_code() !== 'max_text_too_long') {
+                    wp_send_json_error(LibraryReportsCommon::get_wp_notification(esc_html($validation->get_error_message())));
+                }
+                $limit = LibraryReportsMax::MAX_TEXT_LENGTH;
+                self::messenger_description_error($use_custom_description
+                    ? "Сократите «Описание для кросспостинга». Лимит публикации в мессенджерах — $limit символов с учётом заголовка и разметки."
+                    : "Текст публикации в мессенджерах превышает $limit символов. Заполните более короткое «Описание для кросспостинга».");
+            }
+        }
+
         $optLibs = json_decode(get_option(LibraryReportsSettings::SETTINGS_OPT_LIBRARIES));
         $category = '1'; // без рубрики
         foreach ($optLibs as $lib) {
@@ -317,24 +370,20 @@ class LibraryReportsAddEvent
         $link = esc_url($permalink);
         $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
         $publication_failed = false;
-        $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
-        $publishers = [
-            'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
-            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram'],
-            'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте']
-        ];
 
-        foreach ($publishers as $field => [$publisher, $channel]) {
-            if (($_POST[$field] ?? '') !== '1') {
-                continue;
+        foreach ($publishers as [$publisher, $channel]) {
+            $is_vk = $publisher === LibraryReportsVk::class;
+            $event_url = $permalink;
+            if ($needs_max_gallery && $publisher === LibraryReportsMax::class
+                && is_wp_error($publisher::prepare_event_text($publication_title, $publication_description, $image_count, $permalink))) {
+                $event_url = home_url('?p=' . $result);
             }
 
-            $is_vk = $publisher === LibraryReportsVk::class;
             $publication = $publisher::publish_event(
                 $publication_title,
-                wp_unslash($event_description),
+                $publication_description,
                 $is_vk ? $image_ids : $image_urls,
-                $permalink
+                $event_url
             );
             if (is_wp_error($publication)) {
                 $publication_failed = true;
@@ -345,7 +394,7 @@ class LibraryReportsAddEvent
             $notification .= $is_vk
                 ? '<br>Мероприятие опубликовано на стене сообщества ВКонтакте.'
                 : "<br>Мероприятие опубликовано в канале $channel.";
-            if (count($image_urls) > $publisher::MAX_ATTACHMENTS) {
+            if ($image_count > $publisher::MAX_ATTACHMENTS) {
                 $notification .= sprintf(
                     '<br><strong>Внимание.</strong> В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
                     $channel,
@@ -359,9 +408,17 @@ class LibraryReportsAddEvent
         );
     }
 
+    private static function messenger_description_error(string $message)
+    {
+        wp_send_json_error([
+            'notice' => LibraryReportsCommon::get_wp_notification(esc_html($message)),
+            'showMessengerDescription' => true
+        ]);
+    }
+
     public static function register_emoji_editor_plugin($plugins, $editor_id)
     {
-        if ($editor_id === 'eventDescription') {
+        if (in_array($editor_id, ['eventDescription', 'messengerDescription'], true)) {
             $script = 'library-reports-emoji-editor.js';
             $plugins[self::EMOJI_EDITOR_PLUGIN] = add_query_arg(
                 'ver',
