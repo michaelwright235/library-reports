@@ -162,12 +162,22 @@ class LibraryReportsAddEvent
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">Заголовок в мессенджерах</th>
+                        <th scope="row">Публикация ВКонтакте</th>
+                        <td>
+                            <label for="duplicateInVk">
+                                <input type="checkbox" name="duplicateInVk" id="duplicateInVk" value="1"
+                                    <?php checked(LibraryReportsVk::is_configured()); ?> />
+                                Дублировать мероприятие на стене сообщества ВКонтакте
+                            </label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Заголовок при кросспостинге</th>
                         <td>
                             <input type="hidden" name="includeMessengerTitle" value="0" />
                             <label for="includeMessengerTitle">
                                 <input type="checkbox" name="includeMessengerTitle" id="includeMessengerTitle" value="1" checked />
-                                Добавлять название мероприятия в MAX и Telegram
+                                Добавлять название мероприятия в MAX, Telegram и ВКонтакте
                             </label>
                         </td>
                     </tr>
@@ -247,6 +257,7 @@ class LibraryReportsAddEvent
         $restImages = explode(',', $_POST['restImagesIds']);
         array_unshift($restImages, $thumbnailId[0]);
         $image_urls = [];
+        $image_ids = [];
         if (count($restImages) != 0) {
             $imagesHtml = '';
             foreach ($restImages as $img) {
@@ -254,6 +265,7 @@ class LibraryReportsAddEvent
                 $previewImg = wp_get_attachment_image_url($img, 'medium');
                 $fullImg = wp_get_attachment_image_url($img, 'full');
                 $image_urls[] = $fullImg;
+                $image_ids[] = (int) $img;
                 $alt = $post_title;
                 $imagesHtml .= sprintf(
                     self::GALLERY_IMAGE_HTML,
@@ -308,7 +320,8 @@ class LibraryReportsAddEvent
         $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
         $publishers = [
             'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
-            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram']
+            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram'],
+            'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте']
         ];
 
         foreach ($publishers as $field => [$publisher, $channel]) {
@@ -316,10 +329,11 @@ class LibraryReportsAddEvent
                 continue;
             }
 
+            $is_vk = $publisher === LibraryReportsVk::class;
             $publication = $publisher::publish_event(
                 $publication_title,
                 wp_unslash($event_description),
-                $image_urls,
+                $is_vk ? $image_ids : $image_urls,
                 $permalink
             );
             if (is_wp_error($publication)) {
@@ -328,7 +342,9 @@ class LibraryReportsAddEvent
                 continue;
             }
 
-            $notification .= "<br>Мероприятие опубликовано в канале $channel.";
+            $notification .= $is_vk
+                ? '<br>Мероприятие опубликовано на стене сообщества ВКонтакте.'
+                : "<br>Мероприятие опубликовано в канале $channel.";
             if (count($image_urls) > $publisher::MAX_ATTACHMENTS) {
                 $notification .= sprintf(
                     '<br><strong>Внимание.</strong> В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',

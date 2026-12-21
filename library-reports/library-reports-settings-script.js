@@ -87,23 +87,25 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById("libraries").value = createJSON();
     });
 
-    const telegramCheck = document.getElementById("lr-telegram-check");
-    const telegramStatus = document.getElementById("lr-telegram-check-status");
-    const telegramFields = [...form.querySelectorAll("[data-telegram-setting]")];
-    for (const field of telegramFields) {
-        field.addEventListener("input", () => { telegramStatus.textContent = ""; });
+    for (const button of form.querySelectorAll("[data-publication-check]")) {
+        const status = button.nextElementSibling;
+        const fields = [...form.querySelectorAll(`[data-publication-setting="${button.dataset.action}"]`)];
+        for (const field of fields) {
+            field.addEventListener("input", () => { status.textContent = ""; });
+        }
+        button.addEventListener("click", () => checkConnection(button, status, fields));
     }
 
-    telegramCheck.addEventListener("click", async () => {
+    async function checkConnection(button, status, fields) {
         const body = new FormData();
-        body.set("action", telegramCheck.dataset.action);
-        body.set("_ajax_nonce", telegramCheck.dataset.nonce);
-        for (const field of telegramFields) {
+        body.set("action", button.dataset.action);
+        body.set("_ajax_nonce", button.dataset.nonce);
+        for (const field of fields) {
             body.set(field.name, field.value);
         }
 
-        telegramCheck.disabled = true;
-        telegramStatus.textContent = "Проверяем подключение…";
+        button.disabled = true;
+        status.textContent = "Проверяем подключение…";
         const fallback = "Не удалось получить результат проверки. Обновите страницу и попробуйте ещё раз.";
         let message = fallback;
         try {
@@ -115,10 +117,10 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch {
             message = fallback;
         } finally {
-            telegramCheck.disabled = false;
-            telegramStatus.textContent = telegramFields.every((field) => field.value === body.get(field.name)) ? message : "";
+            button.disabled = false;
+            status.textContent = fields.every((field) => field.value === body.get(field.name)) ? message : "";
         }
-    });
+    }
 
     document.getElementById('library_plus_btn').addEventListener("click", () => addLine());
     initTable();
