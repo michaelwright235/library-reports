@@ -7,6 +7,8 @@ class LibraryReportsSettings
     const SETTINGS_PAGE = 'library-reports-settings';
     const SETTINGS_OPT_LIBRARIES = 'library_reports_libraries';
     const SETTINGS_OPT_EDIT_TIME = 'library_reports_edit_time';
+    const SETTINGS_OPT_MAX_TOKEN = 'library_reports_max_token';
+    const SETTINGS_OPT_MAX_CHANNEL_ID = 'library_reports_max_channel_id';
     const SETTINGS_IMPORT_ACTION = 'library_reports_import';
 
     public static function create_menu()
@@ -28,16 +30,6 @@ class LibraryReportsSettings
             return;
         }
 
-        // add error/update messages
-        // check if the user have submitted the settings
-        // WordPress will add the "settings-updated" $_GET parameter to the url
-        if (isset($_GET['settings-updated'])) {
-            // add settings saved message with the class of "updated"
-            add_settings_error('library_reports_messages', 'library_reports_message', 'Настройки обновлены', 'updated');
-        }
-
-        // show error/update messages
-        settings_errors('library_reports_messages');
 ?>
         <script>
             var libraryReportsUsers =
@@ -66,6 +58,12 @@ class LibraryReportsSettings
         </script>
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
+            <?php
+            // The admin header may have already displayed and consumed the Settings API notices.
+            if (!empty($_GET['settings-updated']) && get_transient('settings_errors')) {
+                settings_errors();
+            }
+            ?>
             <form action="options.php" method="post" id="library-reports-settings-form">
                 <?php
                 // output security fields for the registered setting "wporg"
@@ -135,6 +133,86 @@ class LibraryReportsSettings
                 'default' => '1'
             )
         );
+
+        add_settings_section('library-reports-max-section', 'Публикация в MAX', null, self::SETTINGS_PAGE);
+
+        add_settings_field(
+            self::SETTINGS_OPT_MAX_TOKEN,
+            'API-ключ MAX',
+            array('LibraryReportsSettings', 'max_token_callback'),
+            self::SETTINGS_PAGE,
+            'library-reports-max-section',
+            array('label_for' => self::SETTINGS_OPT_MAX_TOKEN)
+        );
+        register_setting(self::SETTINGS_PAGE, self::SETTINGS_OPT_MAX_TOKEN, array(
+            'type' => 'string',
+            'sanitize_callback' => array('LibraryReportsSettings', 'sanitize_max_token'),
+            'default' => ''
+        ));
+
+        add_settings_field(
+            self::SETTINGS_OPT_MAX_CHANNEL_ID,
+            'ID канала MAX',
+            array('LibraryReportsSettings', 'max_channel_id_callback'),
+            self::SETTINGS_PAGE,
+            'library-reports-max-section',
+            array('label_for' => self::SETTINGS_OPT_MAX_CHANNEL_ID)
+        );
+        register_setting(self::SETTINGS_PAGE, self::SETTINGS_OPT_MAX_CHANNEL_ID, array(
+            'type' => 'string',
+            'sanitize_callback' => array('LibraryReportsSettings', 'sanitize_max_channel_id'),
+            'default' => ''
+        ));
+    }
+
+    public static function sanitize_max_token($value)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value === '') {
+            return get_option(self::SETTINGS_OPT_MAX_TOKEN);
+        }
+        if (!preg_match('/\A[!-~]+\z/', $value)) {
+            add_settings_error('library_reports_messages', 'max_token_invalid', 'Введите API-ключ MAX без пробелов.');
+            return get_option(self::SETTINGS_OPT_MAX_TOKEN);
+        }
+        return $value;
+    }
+
+    public static function sanitize_max_channel_id($value)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && !preg_match('/\A-?[1-9][0-9]{0,18}\z/', $value)) {
+            add_settings_error('library_reports_messages', 'max_channel_id_invalid', 'Введите числовой ID канала MAX.');
+            return get_option(self::SETTINGS_OPT_MAX_CHANNEL_ID);
+        }
+        return $value;
+    }
+
+    public static function max_token_callback()
+    {
+        $option_name = esc_attr(self::SETTINGS_OPT_MAX_TOKEN);
+        $token = get_option(self::SETTINGS_OPT_MAX_TOKEN, '');
+    ?>
+        <input type="text" class="regular-text" name="<?php echo $option_name; ?>" id="<?php echo $option_name; ?>"
+            value="<?php echo htmlspecialchars($token, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?>"
+            autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <p class="description">
+            Токен бота из настроек MAX для бизнеса.
+        </p>
+    <?php
+    }
+
+    public static function max_channel_id_callback()
+    {
+        $option_name = esc_attr(self::SETTINGS_OPT_MAX_CHANNEL_ID);
+    ?>
+        <input type="text" class="regular-text" name="<?php echo $option_name; ?>" id="<?php echo $option_name; ?>"
+            value="<?php echo esc_attr(get_option(self::SETTINGS_OPT_MAX_CHANNEL_ID)); ?>" />
+        <p class="description">
+            Введите числовой chat_id канала, в котором бот имеет право публиковать посты.
+            <a href="https://dev.max.ru/docs-api/use-cases/getting-chat-id/">Как получить ID</a>
+        </p>
+    <?php
     }
 
     public static function sanitize_edit_time($val)

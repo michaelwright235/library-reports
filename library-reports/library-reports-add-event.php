@@ -100,7 +100,7 @@ class LibraryReportsAddEvent
                                     'indent'   => false,
                                     'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink'
                                 ),
-                                'quicktags'     => 0,
+                                'quicktags'     => true,
                                 'drag_drop_upload' => false
                             ));
                             ?>
@@ -120,6 +120,15 @@ class LibraryReportsAddEvent
                             <input type="hidden" name="restImagesIds" id="restImagesIds" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображения" id="restImagesBtn" />
                             <div id="restImagesPreview"></div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Публикация в MAX</th>
+                        <td>
+                            <label for="duplicateInMax">
+                                <input type="checkbox" name="duplicateInMax" id="duplicateInMax" value="1" checked />
+                                Дублировать мероприятие в канале MAX
+                            </label>
                         </td>
                     </tr>
                 </table>
@@ -150,7 +159,7 @@ class LibraryReportsAddEvent
 
     public static function ajax_add_event()
     {
-        if (!wp_verify_nonce($_POST['_wpnonce'], self::ADD_EVENT_ACTION))
+        if (!current_user_can('edit_posts') || !check_ajax_referer(self::ADD_EVENT_ACTION, '_wpnonce', false))
             wp_send_json_error(
                 LibraryReportsCommon::get_wp_notification("Ошибка, перезагрузите страницу и попробуйте еще раз")
             );
@@ -168,7 +177,8 @@ class LibraryReportsAddEvent
                 LibraryReportsCommon::get_wp_notification("Введите название мероприятия")
             );
 
-        $post_content = $_POST['eventDescription'];
+        $event_description = $_POST['eventDescription'];
+        $post_content = $event_description;
         if (strlen($post_content) == 0)
             wp_send_json_error(
                 LibraryReportsCommon::get_wp_notification("Введите описание мероприятия")
@@ -189,14 +199,14 @@ class LibraryReportsAddEvent
 
         $restImages = explode(',', $_POST['restImagesIds']);
         array_unshift($restImages, $thumbnailId[0]);
+        $image_urls = [];
         if (count($restImages) != 0) {
             $imagesHtml = '';
-            $imagesId = [];
             foreach ($restImages as $img) {
                 if (!wp_get_attachment_image($img)) continue;
-                $imagesId[] = $img;
                 $previewImg = wp_get_attachment_image_url($img, 'medium');
                 $fullImg = wp_get_attachment_image_url($img, 'full');
+                $image_urls[] = $fullImg;
                 $alt = $post_title;
                 $imagesHtml .= sprintf(
                     self::GALLERY_IMAGE_HTML,
@@ -239,15 +249,39 @@ class LibraryReportsAddEvent
             'meta_input'    => $meta_input
         ];
 
-        $result = wp_insert_post($post_data);
-        if (is_wp_error($result))
+        $result = wp_insert_post($post_data, true);
+        if (is_wp_error($result) || !$result)
             wp_send_json_error(
                 LibraryReportsCommon::get_wp_notification("Ошибка вставки записи")
             );
-        $link = get_post_permalink($result);
+        $permalink = get_post_permalink($result);
+        $link = esc_url($permalink);
+        $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
+        $max_failed = false;
+
+        if (($_POST['duplicateInMax'] ?? '') === '1') {
+            $max_result = LibraryReportsMax::publish_event(
+                wp_unslash($post_title),
+                wp_unslash($event_description),
+                $image_urls,
+                $permalink
+            );
+            $max_failed = is_wp_error($max_result);
+            if ($max_failed) {
+                $notification .= '<br>' . esc_html($max_result->get_error_message());
+            } else {
+                $notification .= '<br>Мероприятие опубликовано в канале MAX.';
+                if (count($image_urls) > LibraryReportsMax::MAX_ATTACHMENTS) {
+                    $notification .= sprintf(
+                        '<br><strong>Внимание.</strong> В MAX прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
+                        LibraryReportsMax::MAX_ATTACHMENTS
+                    );
+                }
+            }
+        }
 
         wp_send_json_success(
-            LibraryReportsCommon::get_wp_notification("Мероприятие добавлено. <a href='$link'>Посмотреть</a>", false)
+            LibraryReportsCommon::get_wp_notification($notification, $max_failed)
         );
     }
 
@@ -256,7 +290,13 @@ class LibraryReportsAddEvent
         wp_enqueue_media();
         wp_enqueue_script('jquery-ui-datepicker');
         wp_enqueue_style('jquery-ui', 'https://code.jquery.com/ui/1.13.1/themes/base/jquery-ui.css');
-        wp_enqueue_script('library_report_script', plugins_url('library-reports/library-reports-add-event-script.js'));
+        $script = 'library-reports-add-event-script.js';
+        wp_enqueue_script(
+            'library_report_script',
+            plugins_url($script, __FILE__),
+            [],
+            (string) filemtime(__DIR__ . '/' . $script)
+        );
     }
 }
 

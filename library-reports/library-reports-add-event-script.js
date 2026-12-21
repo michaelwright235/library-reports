@@ -104,11 +104,12 @@ document.addEventListener("DOMContentLoaded", () => {
     // Нажатие на кнопку Добавить
     document.querySelector("#library-reports-add-event-form").addEventListener('submit', (e) => {
         e.preventDefault();
-        window.tinyMCE.triggerSave();
         addEventBtn.disabled = true;
-        const editorBody = window.tinyMCE.get('eventDescription').getContent();
-        let body = new FormData(e.currentTarget);
-        body.set('eventDescription', editorBody);
+        const editor = window.tinyMCE?.get('eventDescription');
+        const body = new FormData(e.currentTarget);
+        if (editor && !editor.isHidden()) {
+            body.set('eventDescription', editor.getContent());
+        }
         fetch(ajaxurl, {
             method: "POST",
             body: body
