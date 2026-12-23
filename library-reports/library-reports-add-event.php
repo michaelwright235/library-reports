@@ -6,6 +6,8 @@ class LibraryReportsAddEvent
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
     const CHECK_PUBLICATION_ACTION = 'library_reports_check_event_publication';
+    const RETRY_PUBLICATION_ACTION = 'library_reports_retry_event_publication';
+    const PUBLICATION_META_PREFIX = '_library_reports_publication_';
     const PUBLICATIONS = [
         'duplicateInMax' => [LibraryReportsMax::class, 'MAX', LibraryReportsSettings::MAX_CHECK_ACTION],
         'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram', LibraryReportsSettings::TELEGRAM_CHECK_ACTION],
@@ -66,8 +68,10 @@ class LibraryReportsAddEvent
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
             <div id="lr_notifications"></div>
+            <div id="lr-publication-retries"></div>
             <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form"
-                data-publication-check-action="<?php echo esc_attr(self::CHECK_PUBLICATION_ACTION); ?>">
+                data-publication-check-action="<?php echo esc_attr(self::CHECK_PUBLICATION_ACTION); ?>"
+                data-publication-retry-action="<?php echo esc_attr(self::RETRY_PUBLICATION_ACTION); ?>">
                 <table class="form-table" role="presentation">
                     <tr>
                         <th scope="row"><label for="library">Библиотека</label></th>
@@ -310,19 +314,20 @@ class LibraryReportsAddEvent
             }
         }
 
-        $publishers = array_filter(self::PUBLICATIONS, static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
+        $selected = array_filter(self::PUBLICATIONS, static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
+        $publishers = $selected;
         $publication_errors = [];
         foreach ($publishers as $field => [, , $check_action]) {
             $connection = LibraryReportsSettings::check_saved_publication($check_action);
             if (is_wp_error($connection)) {
-                $publication_errors[] = esc_html($connection->get_error_message());
+                $publication_errors[$field] = $connection;
                 unset($publishers[$field]);
             }
         }
         $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
         $publication_description = wp_unslash($event_description);
         $publication_footer = '';
-        if ($publishers && ($_POST['includePublicationFooter'] ?? '1') === '1') {
+        if ($selected && ($_POST['includePublicationFooter'] ?? '1') === '1') {
             $footer = $_POST['publicationFooter'] ?? null;
             $publication_footer = LibraryReportsSettings::sanitize_publication_footer(
                 $footer === null ? LibraryReportsSettings::get_publication_footer() : wp_unslash($footer)
@@ -332,7 +337,7 @@ class LibraryReportsAddEvent
         $needs_max_gallery = isset($publishers['duplicateInMax']) && $image_count > LibraryReportsMax::MAX_ATTACHMENTS;
 
         $use_custom_description = ($_POST['useMessengerDescription'] ?? '') === '1';
-        if ($publishers && $use_custom_description) {
+        if ($selected && $use_custom_description) {
             $custom_description = $_POST['messengerDescription'] ?? '';
             $publication_description = is_string($custom_description) ? wp_unslash($custom_description) : '';
             $plain_description = html_entity_decode(wp_strip_all_tags($publication_description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -393,47 +398,132 @@ class LibraryReportsAddEvent
         $permalink = get_post_permalink($result);
         $link = esc_url($permalink);
         $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
-        if ($publication_errors) {
-            $notification .= '<br>' . implode('<br>', $publication_errors);
-        }
-        $publication_failed = $publication_errors !== [];
-
-        foreach ($publishers as [$publisher, $channel]) {
-            $is_vk = $publisher === LibraryReportsVk::class;
-            $event_url = $permalink;
-            if ($needs_max_gallery && $publisher === LibraryReportsMax::class
-                && is_wp_error($publisher::prepare_event_text($publication_title, $publication_description, $image_count, $permalink, $publication_footer))) {
-                $event_url = home_url('?p=' . $result);
-            }
-
-            $publication = $publisher::publish_event(
-                $publication_title,
-                $publication_description,
-                $is_vk ? $image_ids : $image_urls,
-                $event_url,
-                $publication_footer
-            );
+        $publication_failed = false;
+        $retries = [];
+        foreach ($selected as $field => [$publisher, $channel]) {
+            $payload = [
+                'title' => $publication_title,
+                'description' => $publication_description,
+                'images' => $publisher === LibraryReportsVk::class ? $image_ids : $image_urls,
+                'footer' => $publication_footer
+            ];
+            $publication = $publication_errors[$field] ?? self::publish_event($result, $publisher, $payload);
             if (is_wp_error($publication)) {
                 $publication_failed = true;
-                $notification .= '<br>' . esc_html($publication->get_error_message());
+                $state = ['status' => 'failed', 'attempt' => 0, 'payload' => $payload];
+                if (add_post_meta($result, self::PUBLICATION_META_PREFIX . $field, wp_slash($state), true)) {
+                    $retries[] = ['field' => $field, 'channel' => $channel, 'error' => $publication->get_error_message()];
+                } else {
+                    $notification .= '<br>' . esc_html($publication->get_error_message())
+                        . ' Не удалось сохранить данные для повторной отправки в ' . esc_html($channel) . '.';
+                }
                 continue;
             }
 
-            $notification .= $is_vk
-                ? '<br>Мероприятие опубликовано на стене сообщества ВКонтакте.'
-                : "<br>Мероприятие опубликовано в канале $channel.";
-            if ($image_count > $publisher::MAX_ATTACHMENTS) {
-                $notification .= sprintf(
-                    '<br><strong>Внимание.</strong> В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
-                    $channel,
-                    $publisher::MAX_ATTACHMENTS
-                );
-            }
+            $notification .= '<br>' . esc_html(self::publication_success_message($field, $image_count));
         }
 
-        wp_send_json_success(
-            LibraryReportsCommon::get_wp_notification($notification, $publication_failed)
+        $notice = LibraryReportsCommon::get_wp_notification($notification, $publication_failed);
+        if ($retries) {
+            wp_send_json_success([
+                'notice' => $notice,
+                'postId' => $result,
+                'retryNonce' => wp_create_nonce(self::RETRY_PUBLICATION_ACTION . '_' . $result),
+                'publicationRetries' => $retries
+            ]);
+        }
+        wp_send_json_success($notice);
+    }
+
+    public static function ajax_retry_publication()
+    {
+        $post_id = filter_var($_POST['postId'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$post_id || !current_user_can('edit_posts')
+            || !check_ajax_referer(self::RETRY_PUBLICATION_ACTION . '_' . $post_id, '_wpnonce', false)) {
+            wp_send_json_error('Нет доступа к повторной отправке этого мероприятия.', 403);
+        }
+        $post = get_post($post_id);
+        if (!$post || $post->post_type !== 'post' || $post->post_status !== 'publish'
+            || ((int) $post->post_author !== get_current_user_id() && !current_user_can('edit_post', $post_id))) {
+            wp_send_json_error('Это мероприятие недоступно для повторной отправки.', 403);
+        }
+
+        $field = $_POST['publication'] ?? '';
+        if (!is_string($field) || !isset(self::PUBLICATIONS[$field])) {
+            wp_send_json_error('Не удалось определить площадку для повторной отправки.', 400);
+        }
+        [$publisher, , $check_action] = self::PUBLICATIONS[$field];
+        $meta_key = self::PUBLICATION_META_PREFIX . $field;
+        $state = get_post_meta($post_id, $meta_key, true);
+        if (($state['status'] ?? '') === 'sent') {
+            wp_send_json_success(self::publication_success_message($field, $state['image_count']));
+        }
+        if (($state['status'] ?? '') === 'sending') {
+            wp_send_json_error('Повторная отправка уже началась. Проверьте, появился ли пост на площадке.', 409);
+        }
+        if (($state['status'] ?? '') !== 'failed') {
+            wp_send_json_error('Для этой площадки нет публикации, ожидающей повторной отправки.', 404);
+        }
+
+        $connection = LibraryReportsSettings::check_saved_publication($check_action, true);
+        if (is_wp_error($connection)) {
+            wp_send_json_error($connection->get_error_message());
+        }
+
+        // Match the previous attempt so concurrent requests cannot both send the same post.
+        $sending = $state;
+        $sending['status'] = 'sending';
+        ++$sending['attempt'];
+        if (!update_post_meta($post_id, $meta_key, wp_slash($sending), $state)) {
+            wp_send_json_error('Состояние публикации изменилось. Нажмите «Попробовать ещё раз», чтобы проверить результат.', 409);
+        }
+
+        $publication = self::publish_event($post_id, $publisher, $sending['payload']);
+        if (is_wp_error($publication)) {
+            $failed = $sending;
+            $failed['status'] = 'failed';
+            update_post_meta($post_id, $meta_key, wp_slash($failed), $sending);
+            wp_send_json_error($publication->get_error_message());
+        }
+
+        $image_count = count($sending['payload']['images']);
+        update_post_meta($post_id, $meta_key, ['status' => 'sent', 'image_count' => $image_count], $sending);
+        wp_send_json_success(self::publication_success_message($field, $image_count));
+    }
+
+    private static function publish_event(int $post_id, string $publisher, array $payload)
+    {
+        $event_url = get_post_permalink($post_id);
+        $image_count = count($payload['images']);
+        if ($publisher === LibraryReportsMax::class && $image_count > LibraryReportsMax::MAX_ATTACHMENTS
+            && is_wp_error(LibraryReportsMax::prepare_event_text(
+                $payload['title'], $payload['description'], $image_count, $event_url, $payload['footer']
+            ))) {
+            $event_url = home_url('?p=' . $post_id);
+        }
+        return $publisher::publish_event(
+            $payload['title'],
+            $payload['description'],
+            $payload['images'],
+            $event_url,
+            $payload['footer']
         );
+    }
+
+    private static function publication_success_message(string $field, int $image_count): string
+    {
+        [$publisher, $channel] = self::PUBLICATIONS[$field];
+        $message = $publisher === LibraryReportsVk::class
+            ? 'Мероприятие опубликовано на стене сообщества ВКонтакте.'
+            : "Мероприятие опубликовано в канале $channel.";
+        if ($image_count > $publisher::MAX_ATTACHMENTS) {
+            $message .= sprintf(
+                ' В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
+                $channel,
+                $publisher::MAX_ATTACHMENTS
+            );
+        }
+        return $message;
     }
 
     private static function messenger_description_error(string $message)
@@ -471,4 +561,5 @@ if (wp_doing_ajax()) {
     add_action('wp_ajax_' . LibraryReportsAddEvent::GETIMAGE_ACTION, array('LibraryReportsAddEvent', 'ajax_get_image'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::ADD_EVENT_ACTION, array('LibraryReportsAddEvent', 'ajax_add_event'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::CHECK_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_check_publication']);
+    add_action('wp_ajax_' . LibraryReportsAddEvent::RETRY_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_retry_publication']);
 }

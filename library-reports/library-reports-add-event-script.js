@@ -207,6 +207,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function printResult(json) {
         document.querySelector("#lr_notifications").innerHTML = json.data?.notice ?? json.data;
+        if (json.data?.publicationRetries) {
+            showPublicationRetries(json.data);
+        }
         if (json.data?.showMessengerDescription) {
             messengerDescriptionToggle.checked = true;
             syncMessengerDescription();
@@ -219,5 +222,57 @@ document.addEventListener("DOMContentLoaded", () => {
         document.dispatchEvent(new Event("wp-updates-notice-added"));
         if (!json.success)
             addEventBtn.disabled = false;
+    }
+
+    function showPublicationRetries({ postId, retryNonce, publicationRetries }) {
+        const container = document.getElementById("lr-publication-retries");
+        container.replaceChildren();
+
+        for (const { field, channel, error } of publicationRetries) {
+            const row = document.createElement("div");
+            row.className = "notice notice-warning inline";
+            const status = document.createElement("p");
+            status.setAttribute("role", "status");
+            status.textContent = channel + " — " + error;
+
+            const buttonRow = document.createElement("p");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "button";
+            button.textContent = "Попробовать ещё раз";
+            button.setAttribute("aria-label", "Попробовать ещё раз — " + channel);
+            buttonRow.append(button);
+            row.append(status, buttonRow);
+            container.append(row);
+
+            button.addEventListener("click", async () => {
+                button.disabled = true;
+                status.textContent = channel + " — отправляем повторно…";
+                const body = new FormData();
+                body.set("action", form.dataset.publicationRetryAction);
+                body.set("_wpnonce", retryNonce);
+                body.set("postId", postId);
+                body.set("publication", field);
+
+                let message = "Не удалось получить результат повторной отправки.";
+                try {
+                    const response = await fetch(ajaxurl, { method: "POST", body });
+                    const result = await response.json();
+                    if (response.ok && result.success === true) {
+                        status.textContent = result.data;
+                        row.classList.replace("notice-warning", "notice-success");
+                        buttonRow.remove();
+                        return;
+                    }
+                    if (typeof result.data === "string") {
+                        message = result.data;
+                    }
+                } catch {
+                    // The server can report the outcome of this attempt on the next request.
+                }
+                status.textContent = channel + " — " + message;
+                button.disabled = false;
+            });
+        }
     }
 });

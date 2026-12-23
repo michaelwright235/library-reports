@@ -331,6 +331,7 @@ class LibraryReportsCommon
             'wpautop' => true,
             'media_buttons' => false,
             'textarea_rows' => 14,
+            'editor_height' => in_array($id, ['publicationFooter', LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER], true) ? 140 : 0,
             'editor_class' => 'lr-description-editor',
             'tinymce' => [
                 'selector' => '#' . $id,
