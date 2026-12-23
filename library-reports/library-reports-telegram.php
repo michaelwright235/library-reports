@@ -28,7 +28,10 @@ class LibraryReportsTelegram
             }
             $text .= ($text === '' ? '' : "\n\n") . '<a href="' . $gallery_url . '">Все фотографии</a>';
         }
-        $text = LibraryReportsCommon::append_publication_footer($text, $footer, true);
+        $text = LibraryReportsCommon::append_publication_footer(
+            $text,
+            LibraryReportsCommon::format_publication_description($footer, ['strike'])
+        );
 
         // Telegram accepts numeric entities and only four named entities in HTML posts.
         $text = preg_replace_callback('/&[a-z][a-z0-9]*;/i', static function ($match) {

@@ -10,18 +10,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const messengerDescriptionToggle = document.getElementById("useMessengerDescription");
     const messengerDescriptionContainer = document.getElementById("lr-messenger-description-editor");
     const publicationFooterToggle = document.getElementById("includePublicationFooter");
-    const publicationFooter = document.getElementById("publicationFooter");
-    const descriptionEditors = ["eventDescription", "messengerDescription"];
+    const publicationFooter = document.getElementById("lr-publication-footer-editor");
+    const descriptionEditors = ["eventDescription", "messengerDescription", "publicationFooter"];
     let messengerVisualEditorStarted = false;
 
     jQuery("#datepicker").datepicker({ dateFormat: "yy-mm-dd", maxDate: 0 });
-    initializeEmojiPicker();
     messengerDescriptionToggle.addEventListener("change", syncMessengerDescription);
     syncMessengerDescription();
-    publicationFooter.disabled = !publicationFooterToggle.checked;
-    publicationFooterToggle.addEventListener("change", () => {
-        publicationFooter.disabled = !publicationFooterToggle.checked;
-    });
+    publicationFooterToggle.addEventListener("change", syncPublicationFooter);
+    syncPublicationFooter();
     for (const checkbox of form.querySelectorAll("[data-publication]")) {
         checkPublication(checkbox);
     }
@@ -51,6 +48,10 @@ document.addEventListener("DOMContentLoaded", () => {
         status.textContent = "Не удалось проверить подключение. Перезагрузите страницу.";
     }
 
+    function syncPublicationFooter() {
+        publicationFooter.hidden = !publicationFooterToggle.checked;
+    }
+
     function syncMessengerDescription() {
         messengerDescriptionContainer.hidden = !messengerDescriptionToggle.checked;
         if (messengerDescriptionContainer.hidden || messengerVisualEditorStarted) {
@@ -64,69 +65,6 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!window.tinyMCE.get("messengerDescription")) {
                 window.tinyMCE.init(settings);
             }
-        }
-    }
-
-    function initializeEmojiPicker() {
-        const dialog = document.getElementById('lr-emoji-dialog');
-        const status = document.getElementById('lr-emoji-status');
-        const container = document.getElementById('lr-emoji-picker');
-
-        const pickerUrl = new URL(dialog.dataset.pickerUrl, document.baseURI);
-        let pickerLoad;
-        let insertEmoji;
-
-        dialog.addEventListener('library-reports-open-emoji', (event) => openPicker(event.detail));
-        for (const id of descriptionEditors) {
-            window.QTags?.addButton('library_reports_emoji', 'Эмоджи', () => openPicker(id), '', '', 'Вставить эмоджи', 0, id);
-        }
-
-        function openPicker(id) {
-            const description = document.getElementById(id);
-            const editor = window.tinyMCE?.get(id);
-            if (editor && !editor.isHidden()) {
-                const bookmark = editor.selection.getBookmark(2, true);
-                insertEmoji = (emoji) => {
-                    editor.focus();
-                    editor.selection.moveToBookmark(bookmark);
-                    editor.insertContent(emoji);
-                };
-            } else {
-                const { selectionStart, selectionEnd } = description;
-                insertEmoji = (emoji) => {
-                    description.setRangeText(emoji, selectionStart, selectionEnd, 'end');
-                    description.focus();
-                    description.dispatchEvent(new Event('input', { bubbles: true }));
-                };
-            }
-
-            dialog.showModal();
-            if (pickerLoad) {
-                return;
-            }
-
-            status.textContent = 'Загрузка эмоджи…';
-            pickerLoad = Promise.all([
-                import(pickerUrl.href),
-                import(new URL('i18n/ru_RU.js', pickerUrl).href)
-            ]).then(([, { default: translation }]) => {
-                const picker = document.createElement('emoji-picker');
-                picker.classList.add('light');
-                picker.locale = 'ru';
-                picker.i18n = translation;
-                picker.dataSource = new URL('ru.json', pickerUrl).href;
-                picker.addEventListener('emoji-click', ({ detail }) => {
-                    if (dialog.open && detail.unicode) {
-                        dialog.close();
-                        insertEmoji(detail.unicode);
-                    }
-                });
-                container.appendChild(picker);
-                status.hidden = true;
-            }).catch(() => {
-                status.textContent = 'Не удалось загрузить эмоджи. Закройте окно и попробуйте ещё раз.';
-                pickerLoad = null;
-            });
         }
     }
 
@@ -229,6 +167,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const body = new FormData(e.currentTarget);
         if (!messengerDescriptionToggle.checked) {
             body.delete("messengerDescription");
+        }
+        if (!publicationFooterToggle.checked) {
+            body.delete("publicationFooter");
         }
         for (const id of descriptionEditors) {
             const editor = window.tinyMCE?.get(id);

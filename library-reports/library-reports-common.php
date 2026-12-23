@@ -138,6 +138,8 @@ class ReportField
  */
 class LibraryReportsCommon
 {
+    const EMOJI_EDITOR_PLUGIN = 'library_reports_emoji';
+
     /**
      * @var array<string,string,ReportFieldType> Поля отчета в формате [$name, $description, $type : ReportFieldType].
      */
@@ -323,6 +325,73 @@ class LibraryReportsCommon
         wp_mail($email, $subject, $content);
     }
 
+    public static function render_description_editor(string $id, string $content = '', bool $defer_init = false)
+    {
+        wp_editor($content, $id, [
+            'wpautop' => true,
+            'media_buttons' => false,
+            'textarea_rows' => 14,
+            'editor_class' => 'lr-description-editor',
+            'tinymce' => [
+                'selector' => '#' . $id,
+                'wp_skip_init' => $defer_init,
+                'resize' => 'vertical',
+                'menubar' => false,
+                'wpautop' => true,
+                'indent' => false,
+                'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink, ' . self::EMOJI_EDITOR_PLUGIN
+            ],
+            'quicktags' => true,
+            'drag_drop_upload' => false
+        ]);
+    }
+
+    public static function render_emoji_picker()
+    {
+    ?>
+        <dialog id="lr-emoji-dialog" aria-label="Выбор эмоджи"
+            data-picker-url="<?php echo esc_url(plugins_url('vendor/emoji-picker-element/picker.js', __FILE__)); ?>">
+            <p id="lr-emoji-status" role="status">Загрузка эмоджи…</p>
+            <div id="lr-emoji-picker"></div>
+            <form method="dialog">
+                <button class="button" autofocus>Закрыть</button>
+            </form>
+        </dialog>
+    <?php
+    }
+
+    public static function enqueue_description_editor_assets()
+    {
+        wp_enqueue_style(
+            'library-reports-style',
+            plugins_url('library-reports-styles.css', __FILE__),
+            [],
+            (string) filemtime(__DIR__ . '/library-reports-styles.css')
+        );
+        $script = 'library-reports-emoji-picker.js';
+        wp_enqueue_script(
+            'library-reports-emoji-picker',
+            plugins_url($script, __FILE__),
+            ['quicktags'],
+            (string) filemtime(__DIR__ . '/' . $script),
+            true
+        );
+        add_filter('mce_external_plugins', [self::class, 'register_emoji_editor_plugin'], 10, 2);
+    }
+
+    public static function register_emoji_editor_plugin(array $plugins, string $editor_id): array
+    {
+        if (in_array($editor_id, ['eventDescription', 'messengerDescription', 'publicationFooter', LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER], true)) {
+            $script = 'library-reports-emoji-editor.js';
+            $plugins[self::EMOJI_EDITOR_PLUGIN] = add_query_arg(
+                'ver',
+                (string) filemtime(__DIR__ . '/' . $script),
+                plugins_url($script, __FILE__)
+            );
+        }
+        return $plugins;
+    }
+
     public static function format_publication_description(string $description, array $extra_tags = []): string
     {
         $description = preg_replace('~<br\b[^>]*>~i', "\n", $description);
@@ -337,13 +406,12 @@ class LibraryReportsCommon
         return trim(self::format_lists($description));
     }
 
-    public static function append_publication_footer(string $text, string $footer, bool $escape_html = false): string
+    public static function append_publication_footer(string $text, string $footer): string
     {
         if ($footer === '') {
             return $text;
         }
         $text = rtrim($text);
-        $footer = $escape_html ? htmlspecialchars($footer, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $footer;
         return $text === '' ? $footer : $text . "\n\n" . $footer;
     }
 

@@ -18,16 +18,7 @@ class LibraryReportsVk
             return self::missing_settings();
         }
 
-        $description = LibraryReportsCommon::format_publication_description($description, ['strike']);
-        $description = preg_replace_callback(
-            '~<a\s+[^>]*?href\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))[^>]*>(.*?)</a>~is',
-            static function ($match) {
-                $url = $match[1] ?: ($match[2] ?: $match[3]);
-                return $url === $match[4] ? $url : $match[4] . ' (' . $url . ')';
-            },
-            $description
-        );
-        $description = trim(html_entity_decode(wp_strip_all_tags($description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $description = self::format_plain_text($description);
         $message = $title === null ? $description : trim($title . "\n\n" . $description);
         if (count($image_ids) > self::MAX_ATTACHMENTS) {
             $gallery_url = esc_url_raw($event_url, ['http', 'https']);
@@ -36,7 +27,7 @@ class LibraryReportsVk
             }
             $message = trim($message . "\n\nВсе фотографии в галерее на сайте\n" . $gallery_url);
         }
-        $message = LibraryReportsCommon::append_publication_footer($message, $footer);
+        $message = LibraryReportsCommon::append_publication_footer($message, self::format_plain_text($footer));
         if (!$image_ids && !preg_match('/[^\s\p{Z}]/u', $message)) {
             return new WP_Error('vk_content_missing', 'Для публикации ВКонтакте добавьте текст или фотографии.');
         }
@@ -75,6 +66,20 @@ class LibraryReportsVk
             return new WP_Error('vk_unconfirmed', 'Не удалось подтвердить публикацию ВКонтакте.');
         }
         return true;
+    }
+
+    private static function format_plain_text(string $description): string
+    {
+        $description = LibraryReportsCommon::format_publication_description($description, ['strike']);
+        $description = preg_replace_callback(
+            '~<a\s+[^>]*?href\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))[^>]*>(.*?)</a>~is',
+            static function ($match) {
+                $url = $match[1] ?: ($match[2] ?: $match[3]);
+                return $url === $match[4] ? $url : $match[4] . ' (' . $url . ')';
+            },
+            $description
+        );
+        return trim(html_entity_decode(wp_strip_all_tags($description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 
     public static function check_connection(

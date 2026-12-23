@@ -85,6 +85,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     form.addEventListener("submit", () => {
         document.getElementById("libraries").value = createJSON();
+        const footer = form.querySelector("textarea.lr-description-editor");
+        const editor = window.tinyMCE?.get(footer.id);
+        if (editor && !editor.isHidden()) {
+            editor.save();
+        }
     });
 
     for (const button of form.querySelectorAll("[data-publication-check]")) {

@@ -7,7 +7,8 @@ class LibraryReportsSettings
     const SETTINGS_PAGE = 'library-reports-settings';
     const SETTINGS_OPT_LIBRARIES = 'library_reports_libraries';
     const SETTINGS_OPT_EDIT_TIME = 'library_reports_edit_time';
-    const SETTINGS_OPT_PUBLICATION_FOOTER = 'library_reports_publication_footer';
+    const SETTINGS_OPT_PUBLICATION_FOOTER = 'library_reports_publication_footer_html';
+    const SETTINGS_OPT_PLAIN_PUBLICATION_FOOTER = 'library_reports_publication_footer';
     const SETTINGS_OPT_MAX_TOKEN = 'library_reports_max_token';
     const SETTINGS_OPT_MAX_CHANNEL_ID = 'library_reports_max_channel_id';
     const MAX_CHECK_ACTION = 'library_reports_check_max';
@@ -94,6 +95,7 @@ class LibraryReportsSettings
                 <?php wp_nonce_field(self::SETTINGS_IMPORT_ACTION); ?>
                 <button type="submit">Импорт</button>
             </form>
+            <?php LibraryReportsCommon::render_emoji_picker(); ?>
         </div>
     <?php
     }
@@ -158,7 +160,7 @@ class LibraryReportsSettings
         register_setting(self::SETTINGS_PAGE, self::SETTINGS_OPT_PUBLICATION_FOOTER, [
             'type' => 'string',
             'sanitize_callback' => [self::class, 'sanitize_publication_footer'],
-            'default' => ''
+            'default' => null
         ]);
 
         add_settings_section('library-reports-max-section', 'Публикация в MAX', null, self::SETTINGS_PAGE);
@@ -680,16 +682,28 @@ class LibraryReportsSettings
         if (!is_string($value)) {
             return '';
         }
-        return trim(str_replace(["\r\n", "\r"], "\n", wp_check_invalid_utf8($value)));
+        $html = trim(wp_kses_post(str_replace(["\r\n", "\r"], "\n", $value)));
+        $text = html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return preg_match('/[^\s\p{Z}]/u', $text) ? $html : '';
+    }
+
+    public static function get_publication_footer(): string
+    {
+        $html = get_option(self::SETTINGS_OPT_PUBLICATION_FOOTER, null);
+        if (is_string($html)) {
+            return self::sanitize_publication_footer($html);
+        }
+
+        $text = (string) get_option(self::SETTINGS_OPT_PLAIN_PUBLICATION_FOOTER, '');
+        return str_replace("\n", '<br>', htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
     }
 
     public static function publication_footer_callback(array $args)
     {
         $option = $args['label_for'];
     ?>
-        <textarea class="large-text" rows="3" name="<?php echo esc_attr($option); ?>" id="<?php echo esc_attr($option); ?>"
-            aria-describedby="lr-publication-footer-description"><?php echo esc_textarea(get_option($option, '')); ?></textarea>
-        <p id="lr-publication-footer-description" class="description">
+        <?php LibraryReportsCommon::render_description_editor($option, self::get_publication_footer()); ?>
+        <p class="description">
             Текст по умолчанию для MAX, Telegram и ВКонтакте. В форме мероприятия его можно изменить или отключить.
         </p>
     <?php
@@ -697,7 +711,7 @@ class LibraryReportsSettings
 
     public static function enqueue_styles_scripts()
     {
-        wp_enqueue_style('library-reports-style', plugins_url('library-reports/library-reports-styles.css'));
+        LibraryReportsCommon::enqueue_description_editor_assets();
         $script = 'library-reports-settings-script.js';
         wp_enqueue_script('library_report_script', plugins_url($script, __FILE__), [], (string) filemtime(__DIR__ . '/' . $script));
     }

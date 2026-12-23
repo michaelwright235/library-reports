@@ -83,3 +83,22 @@ table.library_export_result td {
     border: 1px solid rgb(133, 133, 133);
     padding: 10px;
 }
+
+#lr-emoji-dialog {
+    color-scheme: only light;
+    background-color: #fff;
+    color: #1d2327;
+    padding: 12px;
+    border: 1px solid #c3c4c7;
+    border-radius: 6px;
+}
+
+#lr-emoji-dialog emoji-picker {
+    --width: min(340px, calc(100vw - 56px));
+    --height: min(400px, calc(100vh - 100px));
+}
+
+#lr-emoji-dialog form {
+    margin-top: 12px;
+    text-align: right;
+}

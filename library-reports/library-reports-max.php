@@ -9,8 +9,9 @@ class LibraryReportsMax
 
     public static function prepare_event_text(?string $title, string $description, int $image_count = 0, string $event_url = '', string $footer = '')
     {
+        $extra_tags = ['mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
         $text = ($title === null ? '' : '<b>' . esc_html($title) . "</b>\n\n")
-            . LibraryReportsCommon::format_publication_description($description, ['mark', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+            . LibraryReportsCommon::format_publication_description($description, $extra_tags);
         if ($image_count > self::MAX_ATTACHMENTS) {
             $gallery_url = esc_url($event_url, ['http', 'https']);
             if ($gallery_url === '') {
@@ -18,7 +19,10 @@ class LibraryReportsMax
             }
             $text .= ($text === '' ? '' : "\n\n") . '<a href="' . $gallery_url . '">Все фотографии</a>';
         }
-        $text = LibraryReportsCommon::append_publication_footer($text, $footer, true);
+        $text = LibraryReportsCommon::append_publication_footer(
+            $text,
+            LibraryReportsCommon::format_publication_description($footer, $extra_tags)
+        );
 
         if (!preg_match('/\A.{0,' . self::MAX_TEXT_LENGTH . '}\z/su', $text)) {
             return new WP_Error('max_text_too_long', 'Для публикации в MAX сократите название и описание до 4000 символов с учётом разметки.');

@@ -2,7 +2,6 @@
 
 class LibraryReportsAddEvent
 {
-    const EMOJI_EDITOR_PLUGIN = 'library_reports_emoji';
     const PAGE_NAME = 'library-reports-add-event';
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
@@ -63,24 +62,6 @@ class LibraryReportsAddEvent
                 cursor: pointer;
             }
 
-            #lr-emoji-dialog {
-                color-scheme: only light;
-                background-color: #fff;
-                color: #1d2327;
-                padding: 12px;
-                border: 1px solid #c3c4c7;
-                border-radius: 6px;
-            }
-
-            #lr-emoji-dialog emoji-picker {
-                --width: min(340px, calc(100vw - 56px));
-                --height: min(400px, calc(100vh - 100px));
-            }
-
-            #lr-emoji-dialog form {
-                margin-top: 12px;
-                text-align: right;
-            }
         </style>
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
@@ -111,7 +92,7 @@ class LibraryReportsAddEvent
                     <tr>
                         <th scope="row"><label for="eventDescription">Описание</label></th>
                         <td>
-                            <?php self::render_description_editor('eventDescription'); ?>
+                            <?php LibraryReportsCommon::render_description_editor('eventDescription'); ?>
                         </td>
                     </tr>
                     <tr>
@@ -123,7 +104,7 @@ class LibraryReportsAddEvent
                                 Использовать отдельное описание для MAX, Telegram и ВКонтакте
                             </label>
                             <div id="lr-messenger-description-editor" hidden>
-                                <?php self::render_description_editor('messengerDescription', true); ?>
+                                <?php LibraryReportsCommon::render_description_editor('messengerDescription', '', true); ?>
                             </div>
                         </td>
                     </tr>
@@ -192,14 +173,13 @@ class LibraryReportsAddEvent
                             <input type="hidden" name="includePublicationFooter" value="0" />
                             <label for="includePublicationFooter">
                                 <input type="checkbox" name="includePublicationFooter" id="includePublicationFooter"
-                                    value="1" aria-controls="publicationFooter" checked />
+                                    value="1" aria-controls="lr-publication-footer-editor" checked />
                                 Добавлять текст в конце публикаций в MAX, Telegram и ВКонтакте
                             </label>
-                            <textarea name="publicationFooter" id="publicationFooter" class="large-text" rows="3"
-                                aria-describedby="publicationFooter-description"><?php
-                                echo esc_textarea(get_option(LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER, ''));
-                            ?></textarea>
-                            <p id="publicationFooter-description" class="description">Изменения в этом поле действуют только для текущего мероприятия.</p>
+                            <div id="lr-publication-footer-editor">
+                                <?php LibraryReportsCommon::render_description_editor('publicationFooter', LibraryReportsSettings::get_publication_footer()); ?>
+                                <p class="description">Изменения в этом поле действуют только для текущего мероприятия.</p>
+                            </div>
                         </td>
                     </tr>
                 </table>
@@ -209,36 +189,9 @@ class LibraryReportsAddEvent
                 submit_button('Добавить мероприятие', 'primary', 'addEventBtn');
                 ?>
             </form>
-            <dialog id="lr-emoji-dialog" aria-label="Выбор эмоджи"
-                data-picker-url="<?php echo esc_url(plugins_url('vendor/emoji-picker-element/picker.js', __FILE__)); ?>">
-                <p id="lr-emoji-status" role="status">Загрузка эмоджи…</p>
-                <div id="lr-emoji-picker"></div>
-                <form method="dialog">
-                    <button class="button" autofocus>Закрыть</button>
-                </form>
-            </dialog>
+            <?php LibraryReportsCommon::render_emoji_picker(); ?>
         </div>
 <?php
-    }
-
-    private static function render_description_editor(string $id, bool $defer_init = false)
-    {
-        wp_editor('', $id, [
-            'wpautop' => true,
-            'media_buttons' => false,
-            'textarea_rows' => 14,
-            'tinymce' => [
-                'selector' => '#' . $id,
-                'wp_skip_init' => $defer_init,
-                'resize' => 'vertical',
-                'menubar' => false,
-                'wpautop' => true,
-                'indent' => false,
-                'toolbar1' => 'undo, redo, formatselect, bold, italic, underline, strikethrough, removeformat, bullist, numlist, blockquote, hr, alignleft, aligncenter, alignright, link, unlink, ' . self::EMOJI_EDITOR_PLUGIN
-            ],
-            'quicktags' => true,
-            'drag_drop_upload' => false
-        ]);
     }
 
     public static function ajax_get_image()
@@ -361,7 +314,7 @@ class LibraryReportsAddEvent
         if ($publishers && ($_POST['includePublicationFooter'] ?? '1') === '1') {
             $footer = $_POST['publicationFooter'] ?? null;
             $publication_footer = LibraryReportsSettings::sanitize_publication_footer(
-                $footer === null ? get_option(LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER, '') : wp_unslash($footer)
+                $footer === null ? LibraryReportsSettings::get_publication_footer() : wp_unslash($footer)
             );
         }
         $image_count = count($image_urls);
@@ -480,22 +433,9 @@ class LibraryReportsAddEvent
         ]);
     }
 
-    public static function register_emoji_editor_plugin($plugins, $editor_id)
-    {
-        if (in_array($editor_id, ['eventDescription', 'messengerDescription'], true)) {
-            $script = 'library-reports-emoji-editor.js';
-            $plugins[self::EMOJI_EDITOR_PLUGIN] = add_query_arg(
-                'ver',
-                (string) filemtime(__DIR__ . '/' . $script),
-                plugins_url($script, __FILE__)
-            );
-        }
-
-        return $plugins;
-    }
-
     public static function enqueue_styles_scripts()
     {
+        LibraryReportsCommon::enqueue_description_editor_assets();
         wp_enqueue_media();
         wp_enqueue_script('jquery-ui-datepicker');
         wp_enqueue_style('jquery-ui', 'https://code.jquery.com/ui/1.13.1/themes/base/jquery-ui.css');
@@ -514,7 +454,6 @@ add_action('admin_menu', array('LibraryReportsAddEvent', 'create_menu'));
 
 if (isset($_GET['page']) && $_GET['page'] == LibraryReportsAddEvent::PAGE_NAME) {
     add_action('admin_enqueue_scripts', array('LibraryReportsAddEvent', 'enqueue_styles_scripts'));
-    add_filter('mce_external_plugins', array('LibraryReportsAddEvent', 'register_emoji_editor_plugin'), 10, 2);
 }
 
 if (wp_doing_ajax()) {
