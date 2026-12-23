@@ -16,6 +16,7 @@ class LibraryReportsSettings
     const SETTINGS_OPT_TELEGRAM_API_HASH = 'library_reports_telegram_api_hash';
     const TELEGRAM_CHECK_ACTION = 'library_reports_check_telegram';
     const SETTINGS_OPT_VK_GROUP_ID = 'library_reports_vk_group_id';
+    const SETTINGS_OPT_VK_ALBUM_ID = 'library_reports_vk_album_id';
     const SETTINGS_OPT_VK_USER_TOKEN = 'library_reports_vk_user_token';
     const SETTINGS_OPT_VK_GROUP_TOKEN = 'library_reports_vk_group_token';
     const VK_CHECK_ACTION = 'library_reports_check_vk';
@@ -244,6 +245,11 @@ class LibraryReportsSettings
                 'sanitize_vk_group_id',
                 'Числовой ID сообщества. Например, для vk.com/club123456 укажите 123456.'
             ],
+            self::SETTINGS_OPT_VK_ALBUM_ID => [
+                'ID альбома сообщества (необязательно)',
+                'sanitize_vk_album_id',
+                'Укажите ID альбома, чтобы сохранять фотографии сразу в нём. Для ссылки vk.com/album-123456_789012 ID альбома — 789012.'
+            ],
             self::SETTINGS_OPT_VK_USER_TOKEN => [
                 'Токен пользователя ВКонтакте',
                 'sanitize_vk_user_token',
@@ -302,12 +308,15 @@ class LibraryReportsSettings
         $result = LibraryReportsVk::check_connection(
             $values[self::SETTINGS_OPT_VK_GROUP_ID],
             $values[self::SETTINGS_OPT_VK_USER_TOKEN],
-            $values[self::SETTINGS_OPT_VK_GROUP_TOKEN]
+            $values[self::SETTINGS_OPT_VK_GROUP_TOKEN],
+            $values[self::SETTINGS_OPT_VK_ALBUM_ID]
         );
         if (is_wp_error($result)) {
             wp_send_json_error($result->get_error_message());
         }
-        wp_send_json_success('Сообщество найдено, VK API выдал адрес загрузки фото.');
+        wp_send_json_success($values[self::SETTINGS_OPT_VK_ALBUM_ID] !== ''
+            ? 'Сообщество найдено, VK API выдал адрес загрузки фото в альбом.'
+            : 'Сообщество найдено, VK API выдал адрес загрузки фото.');
     }
 
     public static function sanitize_vk_group_id($value, bool $checking = false)
@@ -322,6 +331,15 @@ class LibraryReportsSettings
     public static function sanitize_vk_user_token($value, bool $checking = false)
     {
         return self::sanitize_vk_token($value, self::SETTINGS_OPT_VK_USER_TOKEN, $checking);
+    }
+
+    public static function sanitize_vk_album_id($value, bool $checking = false)
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if ($value !== '' && !preg_match('/\A[1-9][0-9]{0,18}\z/', $value)) {
+            return self::publication_setting_error(self::SETTINGS_OPT_VK_ALBUM_ID, 'Введите числовой ID альбома сообщества ВКонтакте.', $checking);
+        }
+        return $value;
     }
 
     public static function sanitize_vk_group_token($value, bool $checking = false)

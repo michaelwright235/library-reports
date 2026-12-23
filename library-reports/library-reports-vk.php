@@ -43,15 +43,17 @@ class LibraryReportsVk
         $group_id = get_option(LibraryReportsSettings::SETTINGS_OPT_VK_GROUP_ID);
         $user_token = get_option(LibraryReportsSettings::SETTINGS_OPT_VK_USER_TOKEN);
         $group_token = get_option(LibraryReportsSettings::SETTINGS_OPT_VK_GROUP_TOKEN, '');
+        $album_id = get_option(LibraryReportsSettings::SETTINGS_OPT_VK_ALBUM_ID, '');
+        $destination = self::photo_destination($group_id, $album_id);
         $attachments = [];
         if ($image_ids) {
-            $upload_url = self::get_upload_url($group_id, $user_token);
+            $upload_url = self::get_upload_url($destination, $user_token);
             if (is_wp_error($upload_url)) {
                 return $upload_url;
             }
 
             foreach (array_slice($image_ids, 0, self::MAX_ATTACHMENTS) as $image_id) {
-                $attachment = self::upload_photo($image_id, $upload_url, $group_id, $user_token);
+                $attachment = self::upload_photo($image_id, $upload_url, $destination, $user_token);
                 if (is_wp_error($attachment)) {
                     return $attachment;
                 }
@@ -77,7 +79,8 @@ class LibraryReportsVk
     public static function check_connection(
         string $group_id,
         #[\SensitiveParameter] string $user_token,
-        #[\SensitiveParameter] string $group_token
+        #[\SensitiveParameter] string $group_token,
+        string $album_id = ''
     ) {
         if ($group_id === '' || $user_token === '') {
             return self::missing_settings();
@@ -103,7 +106,7 @@ class LibraryReportsVk
             }
         }
 
-        $upload_url = self::get_upload_url($group_id, $user_token);
+        $upload_url = self::get_upload_url(self::photo_destination($group_id, $album_id), $user_token);
         return is_wp_error($upload_url) ? $upload_url : true;
     }
 
@@ -112,13 +115,23 @@ class LibraryReportsVk
         return new WP_Error('vk_settings_missing', 'Для публикации ВКонтакте укажите ID сообщества и токен пользователя в настройках.');
     }
 
-    private static function get_upload_url(string $group_id, #[\SensitiveParameter] string $token)
+    private static function photo_destination(string $group_id, string $album_id): array
+    {
+        $destination = ['group_id' => $group_id];
+        if ($album_id !== '') {
+            $destination['album_id'] = $album_id;
+        }
+        return $destination;
+    }
+
+    private static function get_upload_url(array $destination, #[\SensitiveParameter] string $token)
     {
         if (!function_exists('curl_init')) {
             return new WP_Error('vk_curl_missing', 'Для загрузки фотографий ВКонтакте включите расширение PHP cURL.');
         }
 
-        $response = self::request('photos.getWallUploadServer', $token, ['group_id' => $group_id]);
+        $method = isset($destination['album_id']) ? 'photos.getUploadServer' : 'photos.getWallUploadServer';
+        $response = self::request($method, $token, $destination);
         if (is_wp_error($response)) {
             return $response;
         }
@@ -130,8 +143,9 @@ class LibraryReportsVk
         return $url;
     }
 
-    private static function upload_photo(int $image_id, string $upload_url, string $group_id, #[\SensitiveParameter] string $token)
+    private static function upload_photo(int $image_id, string $upload_url, array $destination, #[\SensitiveParameter] string $token)
     {
+        $to_album = isset($destination['album_id']);
         $path = get_attached_file($image_id);
         $temporary_files = [];
         if (!$path || !is_file($path) || !is_readable($path)) {
@@ -171,7 +185,7 @@ class LibraryReportsVk
             }
             $options_set = curl_setopt_array($curl, [
                 CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => ['photo' => new CURLFile($path, $mime, 'photo.' . $extensions[$mime])],
+                CURLOPT_POSTFIELDS => [($to_album ? 'file1' : 'photo') => new CURLFile($path, $mime, 'photo.' . $extensions[$mime])],
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_CONNECTTIMEOUT => 5,
                 CURLOPT_TIMEOUT => 15,
@@ -189,16 +203,18 @@ class LibraryReportsVk
             }
         }
 
+        $photo_field = $to_album ? 'photos_list' : 'photo';
+        $photo_data = $upload[$photo_field] ?? null;
         if ($status !== 200 || empty($upload['server'])
             || !is_string($upload['hash'] ?? null) || $upload['hash'] === ''
-            || !is_string($upload['photo'] ?? null) || in_array($upload['photo'], ['', '[]'], true)) {
+            || !is_string($photo_data) || in_array($photo_data, ['', '[]'], true)) {
             return new WP_Error('vk_upload_failed', "Не удалось загрузить фотографию №$image_id ВКонтакте.");
         }
-        $saved = self::request('photos.saveWallPhoto', $token, [
-            'group_id' => $group_id,
+        $method = $to_album ? 'photos.save' : 'photos.saveWallPhoto';
+        $saved = self::request($method, $token, $destination + [
             'server' => $upload['server'],
             'hash' => $upload['hash'],
-            'photo' => $upload['photo']
+            $photo_field => $photo_data
         ]);
         if (is_wp_error($saved)) {
             return $saved;
@@ -206,6 +222,10 @@ class LibraryReportsVk
         $photo = $saved[0] ?? [];
         if (empty($photo['owner_id']) || empty($photo['id'])) {
             return new WP_Error('vk_photo_unconfirmed', "VK API не подтвердил сохранение фотографии №$image_id.");
+        }
+        if ($to_album && ((string) $photo['owner_id'] !== '-' . $destination['group_id']
+                || (string) ($photo['album_id'] ?? '') !== $destination['album_id'])) {
+            return new WP_Error('vk_album_photo_unconfirmed', "VK API не подтвердил, что фотография №$image_id сохранена в указанном альбоме сообщества.");
         }
 
         $access_key = empty($photo['access_key']) ? '' : '_' . $photo['access_key'];
