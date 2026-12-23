@@ -7,6 +7,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const restImagesPreview = document.querySelector("div#restImagesPreview");
     const addEventBtn = document.querySelector("#addEventBtn");
     const form = document.getElementById("library-reports-add-event-form");
+    const eventDate = document.getElementById("datepicker");
+    const eventTime = document.getElementById("eventTime");
+    const scheduleStatus = document.getElementById("lr-schedule-status");
     const messengerDescriptionToggle = document.getElementById("useMessengerDescription");
     const messengerDescriptionContainer = document.getElementById("lr-messenger-description-editor");
     const publicationFooterToggle = document.getElementById("includePublicationFooter");
@@ -14,13 +17,43 @@ document.addEventListener("DOMContentLoaded", () => {
     const descriptionEditors = ["eventDescription", "messengerDescription", "publicationFooter"];
     let messengerVisualEditorStarted = false;
 
-    jQuery("#datepicker").datepicker({ dateFormat: "yy-mm-dd", maxDate: 0 });
+    jQuery(eventDate).datepicker({ dateFormat: "yy-mm-dd", onSelect: syncScheduleStatus });
+    eventTime.addEventListener("input", syncScheduleStatus);
+    syncScheduleStatus();
     messengerDescriptionToggle.addEventListener("change", syncMessengerDescription);
     syncMessengerDescription();
     publicationFooterToggle.addEventListener("change", syncPublicationFooter);
     syncPublicationFooter();
     for (const checkbox of form.querySelectorAll("[data-publication]")) {
         initializePublicationCheck(checkbox);
+    }
+
+    function syncScheduleStatus() {
+        const timezone = scheduleStatus.dataset.timezone;
+        const offset = /^([+-])(\d{2}):(\d{2})$/.exec(timezone);
+        let currentDateTime;
+        if (offset) {
+            const minutes = (Number(offset[2]) * 60 + Number(offset[3])) * (offset[1] === "-" ? -1 : 1);
+            currentDateTime = new Date(Date.now() + minutes * 60000).toISOString().slice(0, 16);
+        } else {
+            const parts = new Intl.DateTimeFormat("en", {
+                timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+            }).formatToParts();
+            const date = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+            currentDateTime = `${date.year}-${date.month}-${date.day}T${date.hour}:${date.minute}`;
+        }
+
+        const scheduled = eventDate.value && eventTime.value
+            && `${eventDate.value}T${eventTime.value}` > currentDateTime;
+        addEventBtn.value = scheduled ? "Запланировать мероприятие" : "Добавить мероприятие";
+        if (scheduled) {
+            scheduleStatus.textContent = "Отложенная публикация. Запись на сайте и посты на выбранных площадках будут запланированы на указанное время.";
+        } else if (!eventTime.value && eventDate.value > currentDateTime.slice(0, 10)) {
+            scheduleStatus.textContent = "Выберите время отложенной публикации.";
+        } else {
+            scheduleStatus.textContent = "";
+        }
     }
 
     function initializePublicationCheck(checkbox) {

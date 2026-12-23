@@ -12,10 +12,20 @@ class LibraryReportsVk
             && get_option(LibraryReportsSettings::SETTINGS_OPT_VK_USER_TOKEN, '') !== '';
     }
 
-    public static function publish_event(?string $title, string $description, array $image_ids, string $event_url, string $footer = '')
+    public static function publish_event(
+        ?string $title,
+        string $description,
+        array $image_ids,
+        string $event_url,
+        string $footer = '',
+        int $scheduled_at = 0
+    )
     {
         if (!self::is_configured()) {
             return self::missing_settings();
+        }
+        if ($scheduled_at && $scheduled_at <= time()) {
+            return new WP_Error('vk_schedule_date', 'Время отложенной публикации ВКонтакте уже наступило.');
         }
 
         $description = self::format_plain_text($description);
@@ -53,12 +63,19 @@ class LibraryReportsVk
             }
         }
 
-        $post = self::request('wall.post', $group_token ?: $user_token, [
+        $params = [
             'owner_id' => '-' . $group_id,
             'from_group' => 1,
             'message' => $message,
             'attachments' => implode(',', $attachments)
-        ]);
+        ];
+        if ($scheduled_at) {
+            if ($scheduled_at <= time()) {
+                return new WP_Error('vk_schedule_date', 'Время отложенной публикации ВКонтакте уже наступило.');
+            }
+            $params['publish_date'] = $scheduled_at;
+        }
+        $post = self::request('wall.post', $scheduled_at ? $user_token : ($group_token ?: $user_token), $params);
         if (is_wp_error($post)) {
             return $post;
         }

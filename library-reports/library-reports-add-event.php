@@ -82,12 +82,19 @@ class LibraryReportsAddEvent
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">Дата</th>
+                        <th scope="row"><label for="datepicker">Дата</label></th>
                         <td><input type="text" autocomplete="off" id="datepicker" readonly name="eventDate"></td>
                     </tr>
                     <tr>
                         <th scope="row"><label for="eventTime">Время</label></th>
-                        <td><input type="time" autocomplete="off" name="eventTime" id="eventTime"></td>
+                        <td>
+                            <input type="time" autocomplete="off" name="eventTime" id="eventTime"
+                                aria-describedby="lr-schedule-status lr-event-timezone">
+                            <p id="lr-event-timezone" class="description">
+                                Часовой пояс сайта: <?php echo esc_html(wp_timezone_string()); ?>
+                            </p>
+                            <p id="lr-schedule-status" role="status" data-timezone="<?php echo esc_attr(wp_timezone_string()); ?>"></p>
+                        </td>
                     </tr>
                     <tr>
                         <th scope="row"><label for="eventName">Название</label></th>
@@ -247,12 +254,20 @@ class LibraryReportsAddEvent
                 LibraryReportsCommon::get_wp_notification("Ошибка, перезагрузите страницу и попробуйте еще раз")
             );
 
-        $post_date = $_POST['eventDate'] . ' ' . $_POST['eventTime'] . ':00';
-
-        if (!DateTime::createFromFormat('Y-m-d H:i:s', $post_date))
-            wp_send_json_error(
-                LibraryReportsCommon::get_wp_notification("Введите верную дату")
-            );
+        $date = $_POST['eventDate'] ?? '';
+        $clock = $_POST['eventTime'] ?? '';
+        if (!is_string($date) || !is_string($clock)
+            || !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date)
+            || !preg_match('/\A[0-9]{2}:[0-9]{2}\z/', $clock)) {
+            wp_send_json_error(LibraryReportsCommon::get_wp_notification('Введите корректную дату и время.'));
+        }
+        $post_date = "$date $clock:00";
+        $publication_date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $post_date, wp_timezone());
+        if (!$publication_date || $publication_date->format('Y-m-d H:i:s') !== $post_date) {
+            wp_send_json_error(LibraryReportsCommon::get_wp_notification('Введите корректную дату и время.'));
+        }
+        $timestamp = $publication_date->getTimestamp();
+        $scheduled_at = $timestamp > time() ? $timestamp : 0;
 
         $post_title = sanitize_text_field($_POST['eventName']);
         if (strlen($post_title) == 0)
@@ -318,6 +333,9 @@ class LibraryReportsAddEvent
         $publishers = $selected;
         $publication_errors = [];
         foreach ($publishers as $field => [, , $check_action]) {
+            if ($scheduled_at && $field === 'duplicateInTelegram') {
+                continue; // Check Telegram when the queue delivers the post.
+            }
             $connection = LibraryReportsSettings::check_saved_publication($check_action);
             if (is_wp_error($connection)) {
                 $publication_errors[$field] = $connection;
@@ -385,19 +403,22 @@ class LibraryReportsAddEvent
             'post_content'  => $post_content,
             'post_type'     => 'post',
             'post_date'     => $post_date,
-            'post_status'   => 'publish',
+            'post_date_gmt' => gmdate('Y-m-d H:i:s', $timestamp),
+            'post_status'   => $scheduled_at ? 'future' : 'publish',
             'post_category' => [$category],
             'meta_input'    => $meta_input
         ];
 
-        $result = wp_insert_post($post_data, true);
+        $result = self::insert_event($post_data, $scheduled_at);
         if (is_wp_error($result) || !$result)
             wp_send_json_error(
                 LibraryReportsCommon::get_wp_notification("Ошибка вставки записи")
             );
-        $permalink = get_post_permalink($result);
+        $permalink = $scheduled_at ? get_preview_post_link($result) : get_post_permalink($result);
         $link = esc_url($permalink);
-        $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
+        $notification = $scheduled_at
+            ? "Мероприятие запланировано. <a href='$link'>Предпросмотр</a>"
+            : "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
         $publication_failed = false;
         $retries = [];
         foreach ($selected as $field => [$publisher, $channel]) {
@@ -405,8 +426,12 @@ class LibraryReportsAddEvent
                 'title' => $publication_title,
                 'description' => $publication_description,
                 'images' => $publisher === LibraryReportsVk::class ? $image_ids : $image_urls,
-                'footer' => $publication_footer
+                'footer' => $publication_footer,
+                'scheduled_at' => $scheduled_at
             ];
+            if ($scheduled_at && $publisher === LibraryReportsMax::class) {
+                $payload['idempotency_key'] = wp_generate_uuid4();
+            }
             $publication = $publication_errors[$field] ?? self::publish_event($result, $publisher, $payload);
             if (is_wp_error($publication)) {
                 $publication_failed = true;
@@ -420,7 +445,11 @@ class LibraryReportsAddEvent
                 continue;
             }
 
-            $notification .= '<br>' . esc_html(self::publication_success_message($field, $image_count));
+            $notification .= '<br>' . esc_html(self::publication_success_message($field, $image_count, $scheduled_at));
+            if ($scheduled_at && $field === 'duplicateInTelegram') {
+                $queue_url = esc_url(LibraryReportsScheduled::page_url());
+                $notification .= " <a href='$queue_url'>Открыть очередь Telegram</a>.";
+            }
         }
 
         $notice = LibraryReportsCommon::get_wp_notification($notification, $publication_failed);
@@ -435,6 +464,28 @@ class LibraryReportsAddEvent
         wp_send_json_success($notice);
     }
 
+    private static function insert_event(array $post_data, int $scheduled_at)
+    {
+        if (!$scheduled_at) {
+            return wp_insert_post($post_data, true);
+        }
+
+        // Core normally publishes a future post immediately when it is less than a minute away.
+        $keep_future = static function (array $data, array $postarr, array $original) {
+            if (!empty($original['library_reports_schedule'])) {
+                $data['post_status'] = 'future';
+            }
+            return $data;
+        };
+        $post_data['library_reports_schedule'] = true;
+        add_filter('wp_insert_post_data', $keep_future, 10, 3);
+        try {
+            return wp_insert_post($post_data, true);
+        } finally {
+            remove_filter('wp_insert_post_data', $keep_future, 10);
+        }
+    }
+
     public static function ajax_retry_publication()
     {
         $post_id = filter_var($_POST['postId'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -443,7 +494,7 @@ class LibraryReportsAddEvent
             wp_send_json_error('Нет доступа к повторной отправке этого мероприятия.', 403);
         }
         $post = get_post($post_id);
-        if (!$post || $post->post_type !== 'post' || $post->post_status !== 'publish'
+        if (!$post || $post->post_type !== 'post' || !in_array($post->post_status, ['publish', 'future'], true)
             || ((int) $post->post_author !== get_current_user_id() && !current_user_can('edit_post', $post_id))) {
             wp_send_json_error('Это мероприятие недоступно для повторной отправки.', 403);
         }
@@ -456,7 +507,7 @@ class LibraryReportsAddEvent
         $meta_key = self::PUBLICATION_META_PREFIX . $field;
         $state = get_post_meta($post_id, $meta_key, true);
         if (($state['status'] ?? '') === 'sent') {
-            wp_send_json_success(self::publication_success_message($field, $state['image_count']));
+            wp_send_json_success(self::publication_success_message($field, $state['image_count'], $state['scheduled_at'] ?? 0));
         }
         if (($state['status'] ?? '') === 'sending') {
             wp_send_json_error('Повторная отправка уже началась. Проверьте, появился ли пост на площадке.', 409);
@@ -465,9 +516,16 @@ class LibraryReportsAddEvent
             wp_send_json_error('Для этой площадки нет публикации, ожидающей повторной отправки.', 404);
         }
 
-        $connection = LibraryReportsSettings::check_saved_publication($check_action, true);
-        if (is_wp_error($connection)) {
-            wp_send_json_error($connection->get_error_message());
+        $scheduled_at = $state['payload']['scheduled_at'] ?? 0;
+        $use_queue = $scheduled_at && $publisher === LibraryReportsTelegram::class;
+        if (!$use_queue) {
+            $connection = LibraryReportsSettings::check_saved_publication($check_action, true);
+            if (is_wp_error($connection)) {
+                wp_send_json_error($connection->get_error_message());
+            }
+            if ($scheduled_at <= time() && $post->post_status === 'publish') {
+                $scheduled_at = 0;
+            }
         }
 
         // Match the previous attempt so concurrent requests cannot both send the same post.
@@ -478,7 +536,9 @@ class LibraryReportsAddEvent
             wp_send_json_error('Состояние публикации изменилось. Нажмите «Попробовать ещё раз», чтобы проверить результат.', 409);
         }
 
-        $publication = self::publish_event($post_id, $publisher, $sending['payload']);
+        $payload = $sending['payload'];
+        $payload['scheduled_at'] = $scheduled_at;
+        $publication = self::publish_event($post_id, $publisher, $payload);
         if (is_wp_error($publication)) {
             $failed = $sending;
             $failed['status'] = 'failed';
@@ -487,13 +547,21 @@ class LibraryReportsAddEvent
         }
 
         $image_count = count($sending['payload']['images']);
-        update_post_meta($post_id, $meta_key, ['status' => 'sent', 'image_count' => $image_count], $sending);
-        wp_send_json_success(self::publication_success_message($field, $image_count));
+        $sent = ['status' => 'sent', 'image_count' => $image_count];
+        if ($scheduled_at) {
+            $sent['scheduled_at'] = $scheduled_at;
+        }
+        update_post_meta($post_id, $meta_key, $sent, $sending);
+        wp_send_json_success(self::publication_success_message($field, $image_count, $scheduled_at));
     }
 
     private static function publish_event(int $post_id, string $publisher, array $payload)
     {
-        $event_url = get_post_permalink($post_id);
+        $scheduled_at = $payload['scheduled_at'] ?? 0;
+        if ($scheduled_at && $publisher === LibraryReportsTelegram::class) {
+            return LibraryReportsScheduled::enqueue($post_id, $scheduled_at, $payload);
+        }
+        $event_url = $scheduled_at ? home_url('?p=' . $post_id) : get_post_permalink($post_id);
         $image_count = count($payload['images']);
         if ($publisher === LibraryReportsMax::class && $image_count > LibraryReportsMax::MAX_ATTACHMENTS
             && is_wp_error(LibraryReportsMax::prepare_event_text(
@@ -501,25 +569,38 @@ class LibraryReportsAddEvent
             ))) {
             $event_url = home_url('?p=' . $post_id);
         }
-        return $publisher::publish_event(
+        $arguments = [
             $payload['title'],
             $payload['description'],
             $payload['images'],
             $event_url,
             $payload['footer']
-        );
+        ];
+        if ($scheduled_at) {
+            $arguments[] = $scheduled_at;
+            if ($publisher === LibraryReportsMax::class) {
+                $arguments[] = $payload['idempotency_key'];
+            }
+        }
+        return $publisher::publish_event(...$arguments);
     }
 
-    private static function publication_success_message(string $field, int $image_count): string
+    private static function publication_success_message(string $field, int $image_count, int $scheduled_at = 0): string
     {
         [$publisher, $channel] = self::PUBLICATIONS[$field];
         $message = $publisher === LibraryReportsVk::class
             ? 'Мероприятие опубликовано на стене сообщества ВКонтакте.'
             : "Мероприятие опубликовано в канале $channel.";
+        if ($scheduled_at) {
+            $message = $field === 'duplicateInTelegram'
+                ? 'Публикация добавлена в очередь Telegram.'
+                : "Отложенная публикация запланирована в $channel.";
+        }
         if ($image_count > $publisher::MAX_ATTACHMENTS) {
             $message .= sprintf(
-                ' В %s прикреплены первые %d фотографий. Остальные доступны в галерее на сайте.',
+                ' В %s %s первые %d фотографий. Остальные доступны в галерее на сайте.',
                 $channel,
+                $scheduled_at ? 'будут прикреплены' : 'прикреплены',
                 $publisher::MAX_ATTACHMENTS
             );
         }

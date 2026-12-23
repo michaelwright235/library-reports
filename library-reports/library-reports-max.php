@@ -30,7 +30,15 @@ class LibraryReportsMax
         return $text;
     }
 
-    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url, string $footer = '')
+    public static function publish_event(
+        ?string $title,
+        string $description,
+        array $image_urls,
+        string $event_url,
+        string $footer = '',
+        int $scheduled_at = 0,
+        string $idempotency_key = ''
+    )
     {
         $token = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_TOKEN, '');
         $channel_id = get_option(LibraryReportsSettings::SETTINGS_OPT_MAX_CHANNEL_ID, '');
@@ -53,23 +61,33 @@ class LibraryReportsMax
             ];
         }
 
-        $body = wp_json_encode([
+        $data = [
             'text' => $text,
             'format' => 'html',
             'attachments' => $attachments
-        ]);
+        ];
+        $request = self::request_args($token);
+        $endpoint = self::MESSAGES_URL;
+        if ($scheduled_at) {
+            if ($scheduled_at <= time() || $scheduled_at > time() + 365 * DAY_IN_SECONDS) {
+                return new WP_Error('max_schedule_date', 'В MAX можно запланировать публикацию на будущее время в пределах 365 дней.');
+            }
+            $endpoint = self::API_URL . '/scheduled-messages';
+            $data['scheduled_at'] = $scheduled_at * 1000;
+            $request['headers']['Idempotency-key'] = $idempotency_key ?: wp_generate_uuid4();
+        }
+        $body = wp_json_encode($data);
         if ($body === false) {
             return new WP_Error('max_invalid_data', 'Не удалось подготовить мероприятие для публикации в MAX.');
         }
 
-        $request = self::request_args($token);
         $request['headers']['Content-Type'] = 'application/json';
         $request['body'] = $body;
 
         $url = add_query_arg([
             'chat_id' => $channel_id,
             'disable_link_preview' => 'true'
-        ], self::MESSAGES_URL);
+        ], $endpoint);
         $response = wp_remote_post($url, $request);
         if (is_wp_error($response)) {
             return new WP_Error('max_request_failed', 'Не удалось подтвердить публикацию в MAX. Проверьте подключение WordPress к API MAX.');
@@ -84,6 +102,9 @@ class LibraryReportsMax
             return new WP_Error('max_invalid_token', 'MAX отклонил API-ключ. Проверьте его в настройках.');
         }
         if ($status === 403 || $status === 404) {
+            if ($scheduled_at && $status === 403) {
+                return new WP_Error('max_schedule_permission_missing', 'Для отложенной публикации в канале MAX проверьте права бота на чтение, публикацию, редактирование и удаление постов.');
+            }
             return new WP_Error('max_channel_unavailable', 'Проверьте ID канала MAX и право бота публиковать посты в канале.');
         }
 
