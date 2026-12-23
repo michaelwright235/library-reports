@@ -2,7 +2,8 @@
 
 class LibraryReportsMax
 {
-    const MESSAGES_URL = 'https://platform-api2.max.ru/messages';
+    const API_URL = 'https://platform-api2.max.ru';
+    const MESSAGES_URL = self::API_URL . '/messages';
     const MAX_TEXT_LENGTH = 4000;
     const MAX_ATTACHMENTS = 12;
 
@@ -56,17 +57,9 @@ class LibraryReportsMax
             return new WP_Error('max_invalid_data', 'Не удалось подготовить мероприятие для публикации в MAX.');
         }
 
-        $request = [
-            'headers' => [
-                'Authorization' => $token,
-                'Content-Type' => 'application/json'
-            ],
-            'body' => $body,
-            'timeout' => 15,
-            'redirection' => 0,
-            'sslverify' => true,
-            'sslcertificates' => __DIR__ . '/certificates/russian-trusted-root-ca.crt'
-        ];
+        $request = self::request_args($token);
+        $request['headers']['Content-Type'] = 'application/json';
+        $request['body'] = $body;
 
         $url = add_query_arg([
             'chat_id' => $channel_id,
@@ -90,5 +83,70 @@ class LibraryReportsMax
         }
 
         return new WP_Error('max_unconfirmed', "Не удалось подтвердить публикацию в MAX (HTTP $status).");
+    }
+
+    public static function check_connection(#[\SensitiveParameter] string $token, string $channel_id)
+    {
+        if ($token === '' || $channel_id === '') {
+            return new WP_Error('max_settings_missing', 'Введите API-ключ MAX и ID канала.');
+        }
+
+        $chat_path = '/chats/' . rawurlencode($channel_id);
+        $channel = self::get_connection_data($chat_path, $token);
+        if (is_wp_error($channel)) {
+            return $channel;
+        }
+        if ((string) ($channel['chat_id'] ?? '') !== $channel_id || !isset($channel['type'], $channel['status'])) {
+            return new WP_Error('max_channel_unconfirmed', 'MAX не подтвердил данные канала. Проверьте его ID.');
+        }
+        if ($channel['type'] !== 'channel') {
+            return new WP_Error('max_not_a_channel', 'По этому ID MAX нашёл чат или диалог. Укажите ID канала.');
+        }
+        if ($channel['status'] !== 'active') {
+            return new WP_Error('max_channel_inactive', 'Канал недоступен боту. Проверьте, что канал активен и бот добавлен в него.');
+        }
+
+        $member = self::get_connection_data($chat_path . '/members/me', $token);
+        if (is_wp_error($member)) {
+            return $member;
+        }
+        $permissions = $member['permissions'] ?? [];
+        if (($member['is_owner'] ?? false) === true
+            || (($member['is_admin'] ?? false) === true && is_array($permissions)
+                && (in_array('write', $permissions, true) || in_array('post_edit_delete_message', $permissions, true)))) {
+            return true;
+        }
+        return new WP_Error('max_channel_permission_missing', 'Назначьте бота администратором канала MAX и разрешите ему публиковать посты.');
+    }
+
+    private static function get_connection_data(string $path, #[\SensitiveParameter] string $token)
+    {
+        $response = wp_remote_get(self::API_URL . $path, self::request_args($token));
+        if (is_wp_error($response)) {
+            return new WP_Error('max_request_failed', 'Проверьте подключение WordPress к API MAX.');
+        }
+
+        $status = (int) wp_remote_retrieve_response_code($response);
+        $result = json_decode(wp_remote_retrieve_body($response), true, 512, JSON_BIGINT_AS_STRING);
+        if ($status === 200 && is_array($result)) {
+            return $result;
+        }
+        return match ($status) {
+            401 => new WP_Error('max_invalid_token', 'MAX отклонил API-ключ. Проверьте его в настройках.'),
+            403, 404 => new WP_Error('max_channel_unavailable', 'Проверьте ID канала MAX и убедитесь, что бот добавлен в канал.'),
+            429 => new WP_Error('max_rate_limited', 'MAX временно ограничил запросы. Повторите проверку позже.'),
+            default => new WP_Error('max_unconfirmed', "Не удалось подтвердить подключение к API MAX (HTTP $status).")
+        };
+    }
+
+    private static function request_args(#[\SensitiveParameter] string $token): array
+    {
+        return [
+            'headers' => ['Authorization' => $token],
+            'timeout' => 15,
+            'redirection' => 0,
+            'sslverify' => true,
+            'sslcertificates' => __DIR__ . '/certificates/russian-trusted-root-ca.crt'
+        ];
     }
 }

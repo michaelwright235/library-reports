@@ -9,6 +9,7 @@ class LibraryReportsSettings
     const SETTINGS_OPT_EDIT_TIME = 'library_reports_edit_time';
     const SETTINGS_OPT_MAX_TOKEN = 'library_reports_max_token';
     const SETTINGS_OPT_MAX_CHANNEL_ID = 'library_reports_max_channel_id';
+    const MAX_CHECK_ACTION = 'library_reports_check_max';
     const SETTINGS_OPT_TELEGRAM_TOKEN = 'library_reports_telegram_token';
     const SETTINGS_OPT_TELEGRAM_CHANNEL_ID = 'library_reports_telegram_channel_id';
     const SETTINGS_OPT_TELEGRAM_PROXY = 'library_reports_telegram_proxy';
@@ -175,6 +176,7 @@ class LibraryReportsSettings
             'default' => ''
         ));
 
+        self::register_publication_check(self::MAX_CHECK_ACTION, 'library-reports-max-section');
         self::register_publication_settings(self::TELEGRAM_CHECK_ACTION, 'Публикация в Telegram', self::telegram_fields());
         self::register_publication_settings(self::VK_CHECK_ACTION, 'Публикация ВКонтакте', self::vk_fields());
     }
@@ -196,12 +198,17 @@ class LibraryReportsSettings
                 'default' => ''
             ]);
         }
+        self::register_publication_check($action, $action);
+    }
+
+    private static function register_publication_check(string $action, string $section)
+    {
         add_settings_field(
             $action . '_button',
             'Подключение',
             [self::class, 'publication_check_callback'],
             self::SETTINGS_PAGE,
-            $action,
+            $section,
             ['action' => $action]
         );
     }
@@ -284,6 +291,22 @@ class LibraryReportsSettings
             $values[$option] = $value;
         }
         return $values;
+    }
+
+    public static function ajax_check_max()
+    {
+        $values = self::read_publication_check_fields(self::MAX_CHECK_ACTION, [
+            self::SETTINGS_OPT_MAX_TOKEN => ['API-ключ MAX', 'sanitize_max_token'],
+            self::SETTINGS_OPT_MAX_CHANNEL_ID => ['ID канала MAX', 'sanitize_max_channel_id']
+        ]);
+        $result = LibraryReportsMax::check_connection(
+            $values[self::SETTINGS_OPT_MAX_TOKEN],
+            $values[self::SETTINGS_OPT_MAX_CHANNEL_ID]
+        );
+        if (is_wp_error($result)) {
+            wp_send_json_error($result->get_error_message());
+        }
+        wp_send_json_success('Подключение работает. У бота есть право публиковать сообщения в канале MAX.');
     }
 
     public static function ajax_check_telegram()
@@ -462,25 +485,23 @@ class LibraryReportsSettings
     <?php
     }
 
-    public static function sanitize_max_token($value)
+    public static function sanitize_max_token($value, bool $checking = false)
     {
         $value = is_string($value) ? trim($value) : '';
         if ($value === '') {
-            return get_option(self::SETTINGS_OPT_MAX_TOKEN);
+            return $checking ? '' : get_option(self::SETTINGS_OPT_MAX_TOKEN);
         }
         if (!preg_match('/\A[!-~]+\z/', $value)) {
-            add_settings_error('library_reports_messages', 'max_token_invalid', 'Введите API-ключ MAX без пробелов.');
-            return get_option(self::SETTINGS_OPT_MAX_TOKEN);
+            return self::publication_setting_error(self::SETTINGS_OPT_MAX_TOKEN, 'Введите API-ключ MAX без пробелов.', $checking);
         }
         return $value;
     }
 
-    public static function sanitize_max_channel_id($value)
+    public static function sanitize_max_channel_id($value, bool $checking = false)
     {
         $value = is_string($value) ? trim($value) : '';
         if ($value !== '' && !preg_match('/\A-?[1-9][0-9]{0,18}\z/', $value)) {
-            add_settings_error('library_reports_messages', 'max_channel_id_invalid', 'Введите числовой ID канала MAX.');
-            return get_option(self::SETTINGS_OPT_MAX_CHANNEL_ID);
+            return self::publication_setting_error(self::SETTINGS_OPT_MAX_CHANNEL_ID, 'Введите числовой ID канала MAX.', $checking);
         }
         return $value;
     }
@@ -492,7 +513,8 @@ class LibraryReportsSettings
     ?>
         <input type="text" class="regular-text" name="<?php echo $option_name; ?>" id="<?php echo $option_name; ?>"
             value="<?php echo htmlspecialchars($token, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?>"
-            autocomplete="off" autocapitalize="off" spellcheck="false" />
+            autocomplete="off" autocapitalize="off" spellcheck="false"
+            data-publication-setting="<?php echo esc_attr(self::MAX_CHECK_ACTION); ?>" />
         <p class="description">
             Токен бота из настроек MAX для бизнеса.
         </p>
@@ -504,6 +526,7 @@ class LibraryReportsSettings
         $option_name = esc_attr(self::SETTINGS_OPT_MAX_CHANNEL_ID);
     ?>
         <input type="text" class="regular-text" name="<?php echo $option_name; ?>" id="<?php echo $option_name; ?>"
+            data-publication-setting="<?php echo esc_attr(self::MAX_CHECK_ACTION); ?>"
             value="<?php echo esc_attr(get_option(self::SETTINGS_OPT_MAX_CHANNEL_ID)); ?>" />
         <p class="description">
             Введите числовой chat_id канала, в котором бот имеет право публиковать посты.
@@ -606,6 +629,7 @@ class LibraryReportsSettings
 
 add_action('admin_menu', array('LibraryReportsSettings', 'create_menu'));
 add_action('admin_init', array('LibraryReportsSettings', 'init_settings'));
+add_action('wp_ajax_' . LibraryReportsSettings::MAX_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_max']);
 add_action('wp_ajax_' . LibraryReportsSettings::TELEGRAM_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_telegram']);
 add_action('wp_ajax_' . LibraryReportsSettings::VK_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_vk']);
 
