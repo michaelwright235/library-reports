@@ -337,6 +337,16 @@ class LibraryReportsCommon
         return trim(self::format_lists($description));
     }
 
+    public static function append_publication_footer(string $text, string $footer, bool $escape_html = false): string
+    {
+        if ($footer === '') {
+            return $text;
+        }
+        $text = rtrim($text);
+        $footer = $escape_html ? htmlspecialchars($footer, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $footer;
+        return $text === '' ? $footer : $text . "\n\n" . $footer;
+    }
+
     private static function format_lists(string $description): string
     {
         $parts = preg_split('~[ \t\r\n]*(</?(?:ul|ol|li)\s*>)[ \t\r\n]*~i', $description, -1, PREG_SPLIT_DELIM_CAPTURE);

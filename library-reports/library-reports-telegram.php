@@ -13,7 +13,7 @@ class LibraryReportsTelegram
             && get_option(LibraryReportsSettings::SETTINGS_OPT_TELEGRAM_CHANNEL_ID, '') !== '';
     }
 
-    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url)
+    public static function publish_event(?string $title, string $description, array $image_urls, string $event_url, string $footer = '')
     {
         if (!self::is_configured()) {
             return new WP_Error('telegram_settings_missing', 'Для публикации в Telegram укажите токен бота и ID канала в настройках.');
@@ -28,6 +28,7 @@ class LibraryReportsTelegram
             }
             $text .= ($text === '' ? '' : "\n\n") . '<a href="' . $gallery_url . '">Все фотографии</a>';
         }
+        $text = LibraryReportsCommon::append_publication_footer($text, $footer, true);
 
         // Telegram accepts numeric entities and only four named entities in HTML posts.
         $text = preg_replace_callback('/&[a-z][a-z0-9]*;/i', static function ($match) {
@@ -35,7 +36,7 @@ class LibraryReportsTelegram
         }, $text);
         $plain_text = html_entity_decode(wp_strip_all_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         if (!preg_match('/\A.{0,' . self::MAX_TEXT_LENGTH . '}\z/su', $plain_text)) {
-            return new WP_Error('telegram_text_too_long', 'Для публикации в Telegram сократите название и описание до 4096 символов.');
+            return new WP_Error('telegram_text_too_long', 'Для публикации в Telegram сократите общий текст до 4096 символов с учётом заголовка и текста в конце.');
         }
         $has_text = preg_match('/[^\s\p{Z}]/u', $plain_text) === 1;
 

@@ -7,6 +7,7 @@ class LibraryReportsSettings
     const SETTINGS_PAGE = 'library-reports-settings';
     const SETTINGS_OPT_LIBRARIES = 'library_reports_libraries';
     const SETTINGS_OPT_EDIT_TIME = 'library_reports_edit_time';
+    const SETTINGS_OPT_PUBLICATION_FOOTER = 'library_reports_publication_footer';
     const SETTINGS_OPT_MAX_TOKEN = 'library_reports_max_token';
     const SETTINGS_OPT_MAX_CHANNEL_ID = 'library_reports_max_channel_id';
     const MAX_CHECK_ACTION = 'library_reports_check_max';
@@ -145,6 +146,20 @@ class LibraryReportsSettings
                 'default' => '1'
             )
         );
+
+        add_settings_field(
+            self::SETTINGS_OPT_PUBLICATION_FOOTER,
+            'Текст в конце публикаций',
+            [self::class, 'publication_footer_callback'],
+            self::SETTINGS_PAGE,
+            self::SETTINGS_SECTION_NAME,
+            ['label_for' => self::SETTINGS_OPT_PUBLICATION_FOOTER]
+        );
+        register_setting(self::SETTINGS_PAGE, self::SETTINGS_OPT_PUBLICATION_FOOTER, [
+            'type' => 'string',
+            'sanitize_callback' => [self::class, 'sanitize_publication_footer'],
+            'default' => ''
+        ]);
 
         add_settings_section('library-reports-max-section', 'Публикация в MAX', null, self::SETTINGS_PAGE);
 
@@ -658,6 +673,26 @@ class LibraryReportsSettings
             id="<?php echo $option_name; ?>"
             value="<?php echo esc_attr(get_option($option_name)); ?>" />
 <?php
+    }
+
+    public static function sanitize_publication_footer($value): string
+    {
+        if (!is_string($value)) {
+            return '';
+        }
+        return trim(str_replace(["\r\n", "\r"], "\n", wp_check_invalid_utf8($value)));
+    }
+
+    public static function publication_footer_callback(array $args)
+    {
+        $option = $args['label_for'];
+    ?>
+        <textarea class="large-text" rows="3" name="<?php echo esc_attr($option); ?>" id="<?php echo esc_attr($option); ?>"
+            aria-describedby="lr-publication-footer-description"><?php echo esc_textarea(get_option($option, '')); ?></textarea>
+        <p id="lr-publication-footer-description" class="description">
+            Текст по умолчанию для MAX, Telegram и ВКонтакте. В форме мероприятия его можно изменить или отключить.
+        </p>
+    <?php
     }
 
     public static function enqueue_styles_scripts()

@@ -186,6 +186,22 @@ class LibraryReportsAddEvent
                             </label>
                         </td>
                     </tr>
+                    <tr>
+                        <th scope="row"><label for="publicationFooter">Текст в конце публикации</label></th>
+                        <td>
+                            <input type="hidden" name="includePublicationFooter" value="0" />
+                            <label for="includePublicationFooter">
+                                <input type="checkbox" name="includePublicationFooter" id="includePublicationFooter"
+                                    value="1" aria-controls="publicationFooter" checked />
+                                Добавлять текст в конце публикаций в MAX, Telegram и ВКонтакте
+                            </label>
+                            <textarea name="publicationFooter" id="publicationFooter" class="large-text" rows="3"
+                                aria-describedby="publicationFooter-description"><?php
+                                echo esc_textarea(get_option(LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER, ''));
+                            ?></textarea>
+                            <p id="publicationFooter-description" class="description">Изменения в этом поле действуют только для текущего мероприятия.</p>
+                        </td>
+                    </tr>
                 </table>
                 <input type="hidden" name="action" value="<?php echo self::ADD_EVENT_ACTION ?>" />
                 <?php
@@ -341,6 +357,13 @@ class LibraryReportsAddEvent
         }
         $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
         $publication_description = wp_unslash($event_description);
+        $publication_footer = '';
+        if ($publishers && ($_POST['includePublicationFooter'] ?? '1') === '1') {
+            $footer = $_POST['publicationFooter'] ?? null;
+            $publication_footer = LibraryReportsSettings::sanitize_publication_footer(
+                $footer === null ? get_option(LibraryReportsSettings::SETTINGS_OPT_PUBLICATION_FOOTER, '') : wp_unslash($footer)
+            );
+        }
         $image_count = count($image_urls);
         $needs_max_gallery = isset($publishers['duplicateInMax']) && $image_count > LibraryReportsMax::MAX_ATTACHMENTS;
 
@@ -360,16 +383,21 @@ class LibraryReportsAddEvent
                 $publication_title,
                 $publication_description,
                 $needs_max_gallery ? $image_count : 0,
-                $needs_max_gallery ? home_url('?p=' . PHP_INT_MAX) : ''
+                $needs_max_gallery ? home_url('?p=' . PHP_INT_MAX) : '',
+                $publication_footer
             );
             if (is_wp_error($validation)) {
                 if ($validation->get_error_code() !== 'max_text_too_long') {
                     wp_send_json_error(LibraryReportsCommon::get_wp_notification(esc_html($validation->get_error_message())));
                 }
                 $limit = LibraryReportsMax::MAX_TEXT_LENGTH;
-                self::messenger_description_error($use_custom_description
+                $message = $use_custom_description
                     ? "Сократите «Описание для кросспостинга». Лимит публикации в мессенджерах — $limit символов с учётом заголовка и разметки."
-                    : "Текст публикации в мессенджерах превышает $limit символов. Заполните более короткое «Описание для кросспостинга».");
+                    : "Текст публикации в мессенджерах превышает $limit символов. Заполните более короткое «Описание для кросспостинга».";
+                if ($publication_footer !== '') {
+                    $message .= ' Можно также сократить или отключить текст в конце публикации.';
+                }
+                self::messenger_description_error($message);
             }
         }
 
@@ -410,7 +438,7 @@ class LibraryReportsAddEvent
             $is_vk = $publisher === LibraryReportsVk::class;
             $event_url = $permalink;
             if ($needs_max_gallery && $publisher === LibraryReportsMax::class
-                && is_wp_error($publisher::prepare_event_text($publication_title, $publication_description, $image_count, $permalink))) {
+                && is_wp_error($publisher::prepare_event_text($publication_title, $publication_description, $image_count, $permalink, $publication_footer))) {
                 $event_url = home_url('?p=' . $result);
             }
 
@@ -418,7 +446,8 @@ class LibraryReportsAddEvent
                 $publication_title,
                 $publication_description,
                 $is_vk ? $image_ids : $image_urls,
-                $event_url
+                $event_url,
+                $publication_footer
             );
             if (is_wp_error($publication)) {
                 $publication_failed = true;

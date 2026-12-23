@@ -9,6 +9,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const form = document.getElementById("library-reports-add-event-form");
     const messengerDescriptionToggle = document.getElementById("useMessengerDescription");
     const messengerDescriptionContainer = document.getElementById("lr-messenger-description-editor");
+    const publicationFooterToggle = document.getElementById("includePublicationFooter");
+    const publicationFooter = document.getElementById("publicationFooter");
     const descriptionEditors = ["eventDescription", "messengerDescription"];
     let messengerVisualEditorStarted = false;
 
@@ -16,6 +18,10 @@ document.addEventListener("DOMContentLoaded", () => {
     initializeEmojiPicker();
     messengerDescriptionToggle.addEventListener("change", syncMessengerDescription);
     syncMessengerDescription();
+    publicationFooter.disabled = !publicationFooterToggle.checked;
+    publicationFooterToggle.addEventListener("change", () => {
+        publicationFooter.disabled = !publicationFooterToggle.checked;
+    });
     for (const checkbox of form.querySelectorAll("[data-publication]")) {
         checkPublication(checkbox);
     }

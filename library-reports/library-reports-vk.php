@@ -12,7 +12,7 @@ class LibraryReportsVk
             && get_option(LibraryReportsSettings::SETTINGS_OPT_VK_USER_TOKEN, '') !== '';
     }
 
-    public static function publish_event(?string $title, string $description, array $image_ids, string $event_url)
+    public static function publish_event(?string $title, string $description, array $image_ids, string $event_url, string $footer = '')
     {
         if (!self::is_configured()) {
             return self::missing_settings();
@@ -36,6 +36,7 @@ class LibraryReportsVk
             }
             $message = trim($message . "\n\nВсе фотографии в галерее на сайте\n" . $gallery_url);
         }
+        $message = LibraryReportsCommon::append_publication_footer($message, $footer);
         if (!$image_ids && !preg_match('/[^\s\p{Z}]/u', $message)) {
             return new WP_Error('vk_content_missing', 'Для публикации ВКонтакте добавьте текст или фотографии.');
         }
