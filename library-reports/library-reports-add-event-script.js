@@ -20,32 +20,50 @@ document.addEventListener("DOMContentLoaded", () => {
     publicationFooterToggle.addEventListener("change", syncPublicationFooter);
     syncPublicationFooter();
     for (const checkbox of form.querySelectorAll("[data-publication]")) {
-        checkPublication(checkbox);
+        initializePublicationCheck(checkbox);
     }
 
-    async function checkPublication(checkbox) {
+    function initializePublicationCheck(checkbox) {
         const status = document.getElementById(checkbox.getAttribute("aria-describedby"));
-        const body = new FormData();
-        body.set("action", form.dataset.publicationCheckAction);
-        body.set("_wpnonce", form.elements._wpnonce.value);
-        body.set("publication", checkbox.name);
-        try {
-            const response = await fetch(ajaxurl, { method: "POST", body });
-            const result = await response.json();
-            if (response.ok && result.success === true) {
-                checkbox.checked = true;
-                checkbox.disabled = false;
-                status.textContent = "";
-                return;
+        const retryPanel = document.getElementById(checkbox.id + "-retry");
+        const retryButton = retryPanel.querySelector("button");
+        retryButton.addEventListener("click", () => checkPublication(true));
+        checkPublication();
+
+        async function checkPublication(retry = false) {
+            retryButton.disabled = true;
+            status.textContent = "Проверяем подключение…";
+
+            const body = new FormData();
+            body.set("action", form.dataset.publicationCheckAction);
+            body.set("_wpnonce", form.elements._wpnonce.value);
+            body.set("publication", checkbox.name);
+            if (retry) {
+                body.set("retry", "1");
             }
-            if (typeof result.data === "string") {
-                status.textContent = result.data;
-                return;
+
+            let error = "Не удалось проверить подключение.";
+            try {
+                const response = await fetch(ajaxurl, { method: "POST", body });
+                const result = await response.json();
+                if (response.ok && result.success === true) {
+                    checkbox.checked = true;
+                    checkbox.disabled = false;
+                    status.textContent = "";
+                    retryPanel.hidden = true;
+                    return;
+                }
+                if (typeof result.data === "string") {
+                    error = result.data;
+                }
+            } catch {
+                // Keep the connection error visible so the user can retry.
+            } finally {
+                retryButton.disabled = false;
             }
-        } catch {
-            // A failed check leaves publication disabled.
+            status.textContent = error;
+            retryPanel.hidden = false;
         }
-        status.textContent = "Не удалось проверить подключение. Перезагрузите страницу.";
     }
 
     function syncPublicationFooter() {

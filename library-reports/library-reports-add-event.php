@@ -132,7 +132,7 @@ class LibraryReportsAddEvent
                                     data-publication aria-describedby="duplicateInMax-status" />
                                 Дублировать мероприятие в канале MAX
                             </label>
-                            <p id="duplicateInMax-status" class="description" role="status">Проверяем подключение…</p>
+                            <?php self::render_publication_check_status('duplicateInMax'); ?>
                         </td>
                     </tr>
                     <tr>
@@ -143,7 +143,7 @@ class LibraryReportsAddEvent
                                     data-publication aria-describedby="duplicateInTelegram-status" />
                                 Дублировать мероприятие в канале Telegram
                             </label>
-                            <p id="duplicateInTelegram-status" class="description" role="status">Проверяем подключение…</p>
+                            <?php self::render_publication_check_status('duplicateInTelegram'); ?>
                         </td>
                     </tr>
                     <tr>
@@ -154,7 +154,7 @@ class LibraryReportsAddEvent
                                     data-publication aria-describedby="duplicateInVk-status" />
                                 Дублировать мероприятие на стене сообщества ВКонтакте
                             </label>
-                            <p id="duplicateInVk-status" class="description" role="status">Проверяем подключение…</p>
+                            <?php self::render_publication_check_status('duplicateInVk'); ?>
                         </td>
                     </tr>
                     <tr>
@@ -194,6 +194,16 @@ class LibraryReportsAddEvent
 <?php
     }
 
+    private static function render_publication_check_status(string $field)
+    {
+    ?>
+        <p id="<?php echo esc_attr($field); ?>-status" class="description" role="status">Проверяем подключение…</p>
+        <div id="<?php echo esc_attr($field); ?>-retry" hidden>
+            <button type="button" class="button">Попробовать ещё раз</button>
+        </div>
+    <?php
+    }
+
     public static function ajax_get_image()
     {
         if (isset($_GET['id'])) {
@@ -218,7 +228,8 @@ class LibraryReportsAddEvent
         if (!is_string($field) || !isset(self::PUBLICATIONS[$field])) {
             wp_send_json_error('Не удалось определить площадку для проверки подключения.', 400);
         }
-        $result = LibraryReportsSettings::check_saved_publication(self::PUBLICATIONS[$field][2]);
+        $retry = ($_POST['retry'] ?? '') === '1';
+        $result = LibraryReportsSettings::check_saved_publication(self::PUBLICATIONS[$field][2], $retry);
         if (is_wp_error($result)) {
             wp_send_json_error($result->get_error_message());
         }

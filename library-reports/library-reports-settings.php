@@ -350,7 +350,7 @@ class LibraryReportsSettings
             : 'Сообщество найдено, VK API выдал адрес загрузки фото.');
     }
 
-    public static function check_saved_publication(string $action)
+    public static function check_saved_publication(string $action, bool $refresh = false)
     {
         $fields = match ($action) {
             self::MAX_CHECK_ACTION => self::max_fields(),
@@ -367,7 +367,7 @@ class LibraryReportsSettings
         }
 
         $fingerprint = wp_hash(serialize($values));
-        $cached = get_transient($action);
+        $cached = $refresh ? false : get_transient($action);
         if (is_array($cached) && $cached['fingerprint'] === $fingerprint) {
             return $cached['result'];
         }
