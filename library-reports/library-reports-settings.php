@@ -272,6 +272,14 @@ class LibraryReportsSettings
         ];
     }
 
+    private static function max_fields(): array
+    {
+        return [
+            self::SETTINGS_OPT_MAX_TOKEN => ['API-ключ MAX', 'sanitize_max_token'],
+            self::SETTINGS_OPT_MAX_CHANNEL_ID => ['ID канала MAX', 'sanitize_max_channel_id']
+        ];
+    }
+
     private static function read_publication_check_fields(string $action, array $fields): array
     {
         if (!current_user_can('manage_options') || !check_ajax_referer($action, '_ajax_nonce', false)) {
@@ -295,14 +303,8 @@ class LibraryReportsSettings
 
     public static function ajax_check_max()
     {
-        $values = self::read_publication_check_fields(self::MAX_CHECK_ACTION, [
-            self::SETTINGS_OPT_MAX_TOKEN => ['API-ключ MAX', 'sanitize_max_token'],
-            self::SETTINGS_OPT_MAX_CHANNEL_ID => ['ID канала MAX', 'sanitize_max_channel_id']
-        ]);
-        $result = LibraryReportsMax::check_connection(
-            $values[self::SETTINGS_OPT_MAX_TOKEN],
-            $values[self::SETTINGS_OPT_MAX_CHANNEL_ID]
-        );
+        $values = self::read_publication_check_fields(self::MAX_CHECK_ACTION, self::max_fields());
+        $result = self::check_publication(self::MAX_CHECK_ACTION, $values);
         if (is_wp_error($result)) {
             wp_send_json_error($result->get_error_message());
         }
@@ -312,13 +314,7 @@ class LibraryReportsSettings
     public static function ajax_check_telegram()
     {
         $values = self::read_publication_check_fields(self::TELEGRAM_CHECK_ACTION, self::telegram_fields());
-        $result = LibraryReportsTelegram::check_connection(
-            $values[self::SETTINGS_OPT_TELEGRAM_TOKEN],
-            $values[self::SETTINGS_OPT_TELEGRAM_CHANNEL_ID],
-            $values[self::SETTINGS_OPT_TELEGRAM_PROXY],
-            $values[self::SETTINGS_OPT_TELEGRAM_API_ID],
-            $values[self::SETTINGS_OPT_TELEGRAM_API_HASH]
-        );
+        $result = self::check_publication(self::TELEGRAM_CHECK_ACTION, $values);
         if (is_wp_error($result)) {
             wp_send_json_error($result->get_error_message());
         }
@@ -328,18 +324,63 @@ class LibraryReportsSettings
     public static function ajax_check_vk()
     {
         $values = self::read_publication_check_fields(self::VK_CHECK_ACTION, self::vk_fields());
-        $result = LibraryReportsVk::check_connection(
-            $values[self::SETTINGS_OPT_VK_GROUP_ID],
-            $values[self::SETTINGS_OPT_VK_USER_TOKEN],
-            $values[self::SETTINGS_OPT_VK_GROUP_TOKEN],
-            $values[self::SETTINGS_OPT_VK_ALBUM_ID]
-        );
+        $result = self::check_publication(self::VK_CHECK_ACTION, $values);
         if (is_wp_error($result)) {
             wp_send_json_error($result->get_error_message());
         }
         wp_send_json_success($values[self::SETTINGS_OPT_VK_ALBUM_ID] !== ''
             ? 'Сообщество найдено, VK API выдал адрес загрузки фото в альбом.'
             : 'Сообщество найдено, VK API выдал адрес загрузки фото.');
+    }
+
+    public static function check_saved_publication(string $action)
+    {
+        $fields = match ($action) {
+            self::MAX_CHECK_ACTION => self::max_fields(),
+            self::TELEGRAM_CHECK_ACTION => self::telegram_fields(),
+            self::VK_CHECK_ACTION => self::vk_fields()
+        };
+        $values = [];
+        foreach ($fields as $option => [, $sanitize]) {
+            $value = self::$sanitize(get_option($option, ''), true);
+            if (is_wp_error($value)) {
+                return $value;
+            }
+            $values[$option] = $value;
+        }
+
+        $fingerprint = wp_hash(serialize($values));
+        $cached = get_transient($action);
+        if (is_array($cached) && $cached['fingerprint'] === $fingerprint) {
+            return $cached['result'];
+        }
+
+        $result = self::check_publication($action, $values);
+        set_transient($action, ['fingerprint' => $fingerprint, 'result' => $result], is_wp_error($result) ? 30 : 120);
+        return $result;
+    }
+
+    private static function check_publication(string $action, #[\SensitiveParameter] array $values)
+    {
+        return match ($action) {
+            self::MAX_CHECK_ACTION => LibraryReportsMax::check_connection(
+                $values[self::SETTINGS_OPT_MAX_TOKEN],
+                $values[self::SETTINGS_OPT_MAX_CHANNEL_ID]
+            ),
+            self::TELEGRAM_CHECK_ACTION => LibraryReportsTelegram::check_connection(
+                $values[self::SETTINGS_OPT_TELEGRAM_TOKEN],
+                $values[self::SETTINGS_OPT_TELEGRAM_CHANNEL_ID],
+                $values[self::SETTINGS_OPT_TELEGRAM_PROXY],
+                $values[self::SETTINGS_OPT_TELEGRAM_API_ID],
+                $values[self::SETTINGS_OPT_TELEGRAM_API_HASH]
+            ),
+            self::VK_CHECK_ACTION => LibraryReportsVk::check_connection(
+                $values[self::SETTINGS_OPT_VK_GROUP_ID],
+                $values[self::SETTINGS_OPT_VK_USER_TOKEN],
+                $values[self::SETTINGS_OPT_VK_GROUP_TOKEN],
+                $values[self::SETTINGS_OPT_VK_ALBUM_ID]
+            )
+        };
     }
 
     public static function sanitize_vk_group_id($value, bool $checking = false)

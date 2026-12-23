@@ -6,6 +6,12 @@ class LibraryReportsAddEvent
     const PAGE_NAME = 'library-reports-add-event';
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
+    const CHECK_PUBLICATION_ACTION = 'library_reports_check_event_publication';
+    const PUBLICATIONS = [
+        'duplicateInMax' => [LibraryReportsMax::class, 'MAX', LibraryReportsSettings::MAX_CHECK_ACTION],
+        'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram', LibraryReportsSettings::TELEGRAM_CHECK_ACTION],
+        'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте', LibraryReportsSettings::VK_CHECK_ACTION]
+    ];
 
     const GALLERY_HTML = <<<EOF
     <!-- wp:gallery {"columns":%1\$s, "linkTo":"media"} -->
@@ -79,7 +85,8 @@ class LibraryReportsAddEvent
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
             <div id="lr_notifications"></div>
-            <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form">
+            <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form"
+                data-publication-check-action="<?php echo esc_attr(self::CHECK_PUBLICATION_ACTION); ?>">
                 <table class="form-table" role="presentation">
                     <tr>
                         <th scope="row"><label for="library">Библиотека</label></th>
@@ -140,29 +147,33 @@ class LibraryReportsAddEvent
                         <th scope="row">Публикация в MAX</th>
                         <td>
                             <label for="duplicateInMax">
-                                <input type="checkbox" name="duplicateInMax" id="duplicateInMax" value="1" checked />
+                                <input type="checkbox" name="duplicateInMax" id="duplicateInMax" value="1" disabled
+                                    data-publication aria-describedby="duplicateInMax-status" />
                                 Дублировать мероприятие в канале MAX
                             </label>
+                            <p id="duplicateInMax-status" class="description" role="status">Проверяем подключение…</p>
                         </td>
                     </tr>
                     <tr>
                         <th scope="row">Публикация в Telegram</th>
                         <td>
                             <label for="duplicateInTelegram">
-                                <input type="checkbox" name="duplicateInTelegram" id="duplicateInTelegram" value="1"
-                                    <?php checked(LibraryReportsTelegram::is_configured()); ?> />
+                                <input type="checkbox" name="duplicateInTelegram" id="duplicateInTelegram" value="1" disabled
+                                    data-publication aria-describedby="duplicateInTelegram-status" />
                                 Дублировать мероприятие в канале Telegram
                             </label>
+                            <p id="duplicateInTelegram-status" class="description" role="status">Проверяем подключение…</p>
                         </td>
                     </tr>
                     <tr>
                         <th scope="row">Публикация ВКонтакте</th>
                         <td>
                             <label for="duplicateInVk">
-                                <input type="checkbox" name="duplicateInVk" id="duplicateInVk" value="1"
-                                    <?php checked(LibraryReportsVk::is_configured()); ?> />
+                                <input type="checkbox" name="duplicateInVk" id="duplicateInVk" value="1" disabled
+                                    data-publication aria-describedby="duplicateInVk-status" />
                                 Дублировать мероприятие на стене сообщества ВКонтакте
                             </label>
+                            <p id="duplicateInVk-status" class="description" role="status">Проверяем подключение…</p>
                         </td>
                     </tr>
                     <tr>
@@ -226,6 +237,23 @@ class LibraryReportsAddEvent
             wp_send_json_error();
         }
         exit();
+    }
+
+    public static function ajax_check_publication()
+    {
+        if (!current_user_can('edit_posts') || !check_ajax_referer(self::ADD_EVENT_ACTION, '_wpnonce', false)) {
+            wp_send_json_error('Перезагрузите страницу и повторите проверку подключения.', 403);
+        }
+
+        $field = $_POST['publication'] ?? '';
+        if (!is_string($field) || !isset(self::PUBLICATIONS[$field])) {
+            wp_send_json_error('Не удалось определить площадку для проверки подключения.', 400);
+        }
+        $result = LibraryReportsSettings::check_saved_publication(self::PUBLICATIONS[$field][2]);
+        if (is_wp_error($result)) {
+            wp_send_json_error($result->get_error_message());
+        }
+        wp_send_json_success();
     }
 
     public static function ajax_add_event()
@@ -302,11 +330,15 @@ class LibraryReportsAddEvent
             }
         }
 
-        $publishers = array_filter([
-            'duplicateInMax' => [LibraryReportsMax::class, 'MAX'],
-            'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram'],
-            'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте']
-        ], static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
+        $publishers = array_filter(self::PUBLICATIONS, static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
+        $publication_errors = [];
+        foreach ($publishers as $field => [, , $check_action]) {
+            $connection = LibraryReportsSettings::check_saved_publication($check_action);
+            if (is_wp_error($connection)) {
+                $publication_errors[] = esc_html($connection->get_error_message());
+                unset($publishers[$field]);
+            }
+        }
         $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
         $publication_description = wp_unslash($event_description);
         $image_count = count($image_urls);
@@ -369,7 +401,10 @@ class LibraryReportsAddEvent
         $permalink = get_post_permalink($result);
         $link = esc_url($permalink);
         $notification = "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
-        $publication_failed = false;
+        if ($publication_errors) {
+            $notification .= '<br>' . implode('<br>', $publication_errors);
+        }
+        $publication_failed = $publication_errors !== [];
 
         foreach ($publishers as [$publisher, $channel]) {
             $is_vk = $publisher === LibraryReportsVk::class;
@@ -456,4 +491,5 @@ if (isset($_GET['page']) && $_GET['page'] == LibraryReportsAddEvent::PAGE_NAME) 
 if (wp_doing_ajax()) {
     add_action('wp_ajax_' . LibraryReportsAddEvent::GETIMAGE_ACTION, array('LibraryReportsAddEvent', 'ajax_get_image'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::ADD_EVENT_ACTION, array('LibraryReportsAddEvent', 'ajax_add_event'));
+    add_action('wp_ajax_' . LibraryReportsAddEvent::CHECK_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_check_publication']);
 }

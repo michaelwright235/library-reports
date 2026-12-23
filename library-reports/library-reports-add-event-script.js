@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const restImagesIds = document.querySelector("input#restImagesIds");
     const restImagesPreview = document.querySelector("div#restImagesPreview");
     const addEventBtn = document.querySelector("#addEventBtn");
+    const form = document.getElementById("library-reports-add-event-form");
     const messengerDescriptionToggle = document.getElementById("useMessengerDescription");
     const messengerDescriptionContainer = document.getElementById("lr-messenger-description-editor");
     const descriptionEditors = ["eventDescription", "messengerDescription"];
@@ -15,6 +16,34 @@ document.addEventListener("DOMContentLoaded", () => {
     initializeEmojiPicker();
     messengerDescriptionToggle.addEventListener("change", syncMessengerDescription);
     syncMessengerDescription();
+    for (const checkbox of form.querySelectorAll("[data-publication]")) {
+        checkPublication(checkbox);
+    }
+
+    async function checkPublication(checkbox) {
+        const status = document.getElementById(checkbox.getAttribute("aria-describedby"));
+        const body = new FormData();
+        body.set("action", form.dataset.publicationCheckAction);
+        body.set("_wpnonce", form.elements._wpnonce.value);
+        body.set("publication", checkbox.name);
+        try {
+            const response = await fetch(ajaxurl, { method: "POST", body });
+            const result = await response.json();
+            if (response.ok && result.success === true) {
+                checkbox.checked = true;
+                checkbox.disabled = false;
+                status.textContent = "";
+                return;
+            }
+            if (typeof result.data === "string") {
+                status.textContent = result.data;
+                return;
+            }
+        } catch {
+            // A failed check leaves publication disabled.
+        }
+        status.textContent = "Не удалось проверить подключение. Перезагрузите страницу.";
+    }
 
     function syncMessengerDescription() {
         messengerDescriptionContainer.hidden = !messengerDescriptionToggle.checked;
@@ -188,7 +217,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Нажатие на кнопку Добавить
-    document.querySelector("#library-reports-add-event-form").addEventListener('submit', (e) => {
+    form.addEventListener('submit', (e) => {
         e.preventDefault();
         addEventBtn.disabled = true;
         const body = new FormData(e.currentTarget);
