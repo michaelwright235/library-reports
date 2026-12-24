@@ -45,6 +45,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const picker = document.createElement('emoji-picker');
             picker.classList.add('light');
             picker.locale = 'ru';
+            if (dialog.dataset.emojiVersion) {
+                picker.emojiVersion = Number(dialog.dataset.emojiVersion);
+            }
             picker.i18n = translation;
             picker.dataSource = new URL('ru.json', pickerUrl).href;
             picker.addEventListener('emoji-click', ({ detail }) => {
