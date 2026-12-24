@@ -3,6 +3,7 @@
 class LibraryReportsAddEvent
 {
     const PAGE_NAME = 'library-reports-add-event';
+    const MAX_IMAGE_BYTES = 5 * MB_IN_BYTES;
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
     const CHECK_PUBLICATION_ACTION = 'library_reports_check_event_publication';
@@ -70,6 +71,7 @@ class LibraryReportsAddEvent
             <div id="lr_notifications"></div>
             <div id="lr-publication-retries"></div>
             <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form"
+                data-max-image-bytes="<?php echo esc_attr(self::MAX_IMAGE_BYTES); ?>"
                 data-publication-check-action="<?php echo esc_attr(self::CHECK_PUBLICATION_ACTION); ?>"
                 data-publication-retry-action="<?php echo esc_attr(self::RETRY_PUBLICATION_ACTION); ?>">
                 <table class="form-table" role="presentation">
@@ -124,6 +126,7 @@ class LibraryReportsAddEvent
                         <td>
                             <input type="hidden" name="mainImageId" id="mainImageId" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображение" id="mainImageBtn" />
+                            <p class="description">До 5 МБ на каждую фотографию, включая снимки галереи.</p>
                             <div id="mainImagePreview"></div>
                         </td>
                     </tr>
@@ -302,7 +305,20 @@ class LibraryReportsAddEvent
         if (count($restImages) != 0) {
             $imagesHtml = '';
             foreach ($restImages as $img) {
-                if (!wp_get_attachment_image($img)) continue;
+                $img = absint($img);
+                if (!$img || !wp_get_attachment_image($img)) continue;
+                $path = get_attached_file((int) $img);
+                $size = $path ? wp_filesize($path) : 0;
+                if (!$size) {
+                    $metadata = wp_get_attachment_metadata((int) $img);
+                    $size = (int) ($metadata['filesize'] ?? 0);
+                }
+                if ($size <= 0 || $size > self::MAX_IMAGE_BYTES) {
+                    $message = $size <= 0
+                        ? "Не удалось определить размер фотографии №$img. Выберите другой файл."
+                        : "Фотография №$img превышает 5 МБ. Выберите файл меньшего размера.";
+                    wp_send_json_error(LibraryReportsCommon::get_wp_notification($message));
+                }
                 $previewImg = wp_get_attachment_image_url($img, 'medium');
                 $fullImg = wp_get_attachment_image_url($img, 'full');
                 $image_urls[] = $fullImg;
@@ -615,9 +631,30 @@ class LibraryReportsAddEvent
         ]);
     }
 
+    public static function limit_upload_size(int $bytes): int
+    {
+        return min($bytes, self::MAX_IMAGE_BYTES);
+    }
+
+    public static function limit_media_upload(array $settings): array
+    {
+        $settings['multipart_params']['library_reports_event'] = '1';
+        return $settings;
+    }
+
+    public static function check_media_upload(array $file): array
+    {
+        if (($_POST['library_reports_event'] ?? '') === '1' && $file['size'] > self::MAX_IMAGE_BYTES) {
+            $file['error'] = 'Размер файла превышает 5 МБ. Выберите файл меньшего размера.';
+        }
+        return $file;
+    }
+
     public static function enqueue_styles_scripts()
     {
         LibraryReportsCommon::enqueue_description_editor_assets();
+        add_filter('upload_size_limit', [self::class, 'limit_upload_size']);
+        add_filter('plupload_default_settings', [self::class, 'limit_media_upload']);
         wp_enqueue_media();
         wp_enqueue_script('jquery-ui-datepicker');
         wp_enqueue_style('jquery-ui', 'https://code.jquery.com/ui/1.13.1/themes/base/jquery-ui.css');
@@ -639,6 +676,7 @@ if (isset($_GET['page']) && $_GET['page'] == LibraryReportsAddEvent::PAGE_NAME) 
 }
 
 if (wp_doing_ajax()) {
+    add_filter('wp_handle_upload_prefilter', [LibraryReportsAddEvent::class, 'check_media_upload']);
     add_action('wp_ajax_' . LibraryReportsAddEvent::GETIMAGE_ACTION, array('LibraryReportsAddEvent', 'ajax_get_image'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::ADD_EVENT_ACTION, array('LibraryReportsAddEvent', 'ajax_add_event'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::CHECK_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_check_publication']);

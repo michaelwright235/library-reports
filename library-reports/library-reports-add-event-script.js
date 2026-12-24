@@ -119,6 +119,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    const maxImageBytes = Number(document.getElementById('library-reports-add-event-form').dataset.maxImageBytes);
+
+    function exceedsImageLimit(selection) {
+        const oversized = selection.find(attachment => attachment.get('filesizeInBytes') > maxImageBytes);
+        if (!oversized) return false;
+
+        alert('Файл «' + oversized.get('filename') + '» превышает 5 МБ. Выберите файл меньшего размера.');
+        return true;
+    }
+
     /* Выбор главной фотографии */
     const selectMainImageFrame = wp.media({
         title: 'Выберите главную фотографию',
@@ -138,6 +148,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     selectMainImageFrame.on('select', () => {
         let selection = selectMainImageFrame.state().get('selection');
+        if (exceedsImageLimit(selection)) return;
         let gallery_ids = [];
         selection.each(function (attachment) {
             if (attachment['id'].length != 0)
@@ -168,6 +179,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     selectRestImagesFrame.on('select', () => {
         let selection = selectRestImagesFrame.state().get('selection');
+        if (exceedsImageLimit(selection)) return;
         let gallery_ids = [];
         selection.each(function (attachment) {
             gallery_ids[gallery_ids.length] = attachment['id'];
