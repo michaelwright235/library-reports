@@ -169,7 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     selectMainImageFrame.on('open', () => {
         let selection = selectMainImageFrame.state().get('selection');
-        let ids = mainImageId.value.split(',');
+        let ids = mainImageId.value.split(',').filter(Boolean);
         ids.forEach((id) => {
             let attachment = wp.media.attachment(id);
             attachment.fetch();
@@ -203,7 +203,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     selectRestImagesFrame.on('open', () => {
         let selection = selectRestImagesFrame.state().get('selection');
-        let ids = restImagesIds.value.split(',');
+        let ids = restImagesIds.value.split(',').filter(Boolean);
         ids.forEach((id) => {
             let attachment = wp.media.attachment(id);
             attachment.fetch();
@@ -231,8 +231,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Нажатие на кнопку Добавить
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (addEventBtn.disabled) return;
         addEventBtn.disabled = true;
         const body = new FormData(e.currentTarget);
         if (!messengerDescriptionToggle.checked) {
@@ -247,14 +248,29 @@ document.addEventListener("DOMContentLoaded", () => {
                 body.set(id, editor.getContent());
             }
         }
-        fetch(ajaxurl, {
-            method: "POST",
-            body: body
-        })
-            .then((response) => {
-                if (response.ok)
-                    response.json().then(json => printResult(json));
-            })
+        let result;
+        try {
+            const response = await fetch(ajaxurl, { method: "POST", body });
+            if (response.ok) {
+                result = await response.json();
+            }
+        } catch {
+            // Сбой сети или чтения ответа оставляет результат отправки неизвестным.
+        }
+
+        const notice = result?.data?.notice ?? result?.data;
+        const validResult = typeof result?.success === "boolean" && typeof notice === "string" && notice.trim() !== "";
+        if (!validResult) {
+            const warning = document.getElementById("lr-event-unknown-result");
+            document.getElementById("lr_notifications").replaceChildren(warning.content.cloneNode(true));
+        } else {
+            printResult(result);
+        }
+        if (!validResult || !result.success) {
+            addEventBtn.disabled = false;
+        }
+        window.scroll({ top: 0, left: 0, behavior: "smooth" });
+        document.dispatchEvent(new Event("wp-updates-notice-added"));
     });
 
     function printResult(json) {
@@ -266,14 +282,6 @@ document.addEventListener("DOMContentLoaded", () => {
             messengerDescriptionToggle.checked = true;
             syncMessengerDescription();
         }
-        window.scroll({
-            top: 0,
-            left: 0,
-            behavior: 'smooth'
-        });
-        document.dispatchEvent(new Event("wp-updates-notice-added"));
-        if (!json.success)
-            addEventBtn.disabled = false;
     }
 
     function showPublicationRetries({ postId, retryNonce, publicationRetries }) {

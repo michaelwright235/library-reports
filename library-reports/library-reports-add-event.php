@@ -71,6 +71,13 @@ class LibraryReportsAddEvent
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
             <div id="lr_notifications"></div>
+            <template id="lr-event-unknown-result">
+                <div class="notice notice-warning" role="alert">
+                    <p>Не удалось получить результат отправки. Мероприятие могло уже сохраниться.
+                        Перед повторной отправкой проверьте <a href="<?php echo esc_url(admin_url('edit.php')); ?>" target="_blank" rel="noopener">список записей (откроется в новой вкладке)</a>.
+                    </p>
+                </div>
+            </template>
             <div id="lr-publication-retries"></div>
             <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form"
                 data-max-image-side="<?php echo esc_attr(self::MAX_IMAGE_SIDE); ?>"
@@ -256,141 +263,182 @@ class LibraryReportsAddEvent
 
     public static function ajax_add_event()
     {
-        if (!current_user_can('edit_posts') || !check_ajax_referer(self::ADD_EVENT_ACTION, '_wpnonce', false))
+        if (!current_user_can('edit_posts') || !check_ajax_referer(self::ADD_EVENT_ACTION, '_wpnonce', false)) {
             wp_send_json_error(
                 LibraryReportsCommon::get_wp_notification("Ошибка, перезагрузите страницу и попробуйте еще раз")
             );
+        }
 
-        $date = $_POST['eventDate'] ?? '';
-        $clock = $_POST['eventTime'] ?? '';
+        $event = self::read_event($_POST);
+        if (is_wp_error($event)) {
+            wp_send_json_error(LibraryReportsCommon::get_wp_notification(esc_html($event->get_error_message())));
+        }
+
+        $gallery = self::build_gallery($event);
+        if (is_wp_error($gallery)) {
+            wp_send_json_error(LibraryReportsCommon::get_wp_notification(esc_html($gallery->get_error_message())));
+        }
+
+        $publications = self::prepare_publications($_POST, $event, count($gallery['images']));
+        if (is_wp_error($publications)) {
+            $notice = LibraryReportsCommon::get_wp_notification(esc_html($publications->get_error_message()));
+            if ($publications->get_error_code() === 'messenger_description') {
+                wp_send_json_error(['notice' => $notice, 'showMessengerDescription' => true]);
+            }
+            wp_send_json_error($notice);
+        }
+
+        $post_data = self::event_post_data($event, $gallery);
+        $post_id = self::insert_event($post_data, $event['scheduled_at']);
+        if (is_wp_error($post_id) || !$post_id) {
+            wp_send_json_error(LibraryReportsCommon::get_wp_notification('Ошибка вставки записи'));
+        }
+
+        wp_send_json_success(self::publish_to_channels($post_id, $publications, $gallery, $event['scheduled_at']));
+    }
+
+    private static function read_event(array $input)
+    {
+        $date = $input['eventDate'] ?? '';
+        $clock = $input['eventTime'] ?? '';
         if (!is_string($date) || !is_string($clock)
             || !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date)
             || !preg_match('/\A[0-9]{2}:[0-9]{2}\z/', $clock)) {
-            wp_send_json_error(LibraryReportsCommon::get_wp_notification('Введите корректную дату и время.'));
+            return new WP_Error('invalid_date', 'Введите корректную дату и время.');
         }
         $post_date = "$date $clock:00";
         $publication_date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $post_date, wp_timezone());
         if (!$publication_date || $publication_date->format('Y-m-d H:i:s') !== $post_date) {
-            wp_send_json_error(LibraryReportsCommon::get_wp_notification('Введите корректную дату и время.'));
+            return new WP_Error('invalid_date', 'Введите корректную дату и время.');
         }
         $timestamp = $publication_date->getTimestamp();
         $scheduled_at = $timestamp > time() ? $timestamp : 0;
 
-        $post_title = sanitize_text_field($_POST['eventName']);
-        if (strlen($post_title) == 0)
-            wp_send_json_error(
-                LibraryReportsCommon::get_wp_notification("Введите название мероприятия")
-            );
+        $title = sanitize_text_field($input['eventName'] ?? '');
+        if ($title === '') {
+            return new WP_Error('empty_title', 'Введите название мероприятия');
+        }
+        $description = $input['eventDescription'] ?? '';
+        if (!is_string($description) || $description === '') {
+            return new WP_Error('empty_description', 'Введите описание мероприятия');
+        }
 
-        $event_description = $_POST['eventDescription'];
-        $post_content = $event_description;
-        if (strlen($post_content) == 0)
-            wp_send_json_error(
-                LibraryReportsCommon::get_wp_notification("Введите описание мероприятия")
-            );
+        return [
+            'title' => $title,
+            'description' => $description,
+            'post_date' => $post_date,
+            'timestamp' => $timestamp,
+            'scheduled_at' => $scheduled_at,
+            'library' => $input['library'] ?? '',
+            'main_image' => is_string($input['mainImageId'] ?? null) ? $input['mainImageId'] : '',
+            'rest_images' => is_string($input['restImagesIds'] ?? null) ? $input['restImagesIds'] : ''
+        ];
+    }
 
-        $thumbnailId = explode(',', $_POST['mainImageId']);
-        $meta_input = [];
-        if (
-            count($thumbnailId) != 0 &&
-            wp_get_attachment_image($thumbnailId[0], 'thumbnail')
-        ) {
-            $meta_input = ['_thumbnail_id' => $thumbnailId[0]];
-        } else {
-            wp_send_json_error(
-                LibraryReportsCommon::get_wp_notification("Выберите главную фотографию")
+    private static function build_gallery(array $event)
+    {
+        $id_options = ['options' => ['min_range' => 1]];
+        $thumbnail = filter_var(explode(',', $event['main_image'])[0], FILTER_VALIDATE_INT, $id_options);
+        if (!$thumbnail || !wp_get_attachment_image($thumbnail, 'thumbnail')) {
+            return new WP_Error('missing_thumbnail', 'Выберите главную фотографию');
+        }
+
+        $images = [$thumbnail => null];
+        foreach (explode(',', $event['rest_images']) as $value) {
+            $value = trim($value);
+            if ($value === '') {
+                continue;
+            }
+            $id = filter_var($value, FILTER_VALIDATE_INT, $id_options);
+            if (!$id) {
+                return new WP_Error('invalid_image_id', 'Проверьте выбор дополнительных фотографий.');
+            }
+            $images[$id] = null;
+        }
+
+        $html = '';
+        $alt = esc_attr(wp_unslash($event['title']));
+        foreach (array_keys($images) as $img) {
+            $preview_url = wp_get_attachment_image_url($img, 'medium');
+            $full_url = wp_get_attachment_image_url($img, 'full');
+            if (!wp_get_attachment_image($img) || !$preview_url || !$full_url) {
+                return new WP_Error('missing_image', "Фотография №$img недоступна. Удалите её из выбранных фотографий или замените.");
+            }
+            $path = get_attached_file($img);
+            $size = $path ? wp_filesize($path) : 0;
+            $dimensions = $path ? wp_getimagesize($path) : false;
+            $metadata = (!$size || !$dimensions) ? wp_get_attachment_metadata($img) : [];
+            $size = $size ?: (int) ($metadata['filesize'] ?? 0);
+            if ($size <= 0 || $size > self::MAX_IMAGE_BYTES) {
+                $message = $size <= 0
+                    ? "Не удалось определить размер фотографии №$img. Выберите другой файл."
+                    : "Фотография №$img превышает 5 МБ. Выберите файл меньшего размера.";
+                return new WP_Error('invalid_image_size', $message);
+            }
+            if (!$dimensions) {
+                $dimensions = [$metadata['width'] ?? 0, $metadata['height'] ?? 0];
+            }
+            $error = self::image_dimensions_error($dimensions);
+            if ($error !== '') {
+                return new WP_Error('invalid_image_dimensions', "Фотография №$img. $error");
+            }
+            $images[$img] = $full_url;
+            $html .= sprintf(
+                self::GALLERY_IMAGE_HTML,
+                esc_url($full_url),
+                esc_url($preview_url),
+                $alt,
+                $img
             );
         }
 
-        $restImages = explode(',', $_POST['restImagesIds']);
-        array_unshift($restImages, $thumbnailId[0]);
-        $image_urls = [];
-        $image_ids = [];
-        if (count($restImages) != 0) {
-            $imagesHtml = '';
-            foreach ($restImages as $img) {
-                $img = absint($img);
-                if (!$img || !wp_get_attachment_image($img)) continue;
-                $path = get_attached_file((int) $img);
-                $size = $path ? wp_filesize($path) : 0;
-                $dimensions = $path ? wp_getimagesize($path) : false;
-                $metadata = (!$size || !$dimensions) ? wp_get_attachment_metadata($img) : [];
-                $size = $size ?: (int) ($metadata['filesize'] ?? 0);
-                if ($size <= 0 || $size > self::MAX_IMAGE_BYTES) {
-                    $message = $size <= 0
-                        ? "Не удалось определить размер фотографии №$img. Выберите другой файл."
-                        : "Фотография №$img превышает 5 МБ. Выберите файл меньшего размера.";
-                    wp_send_json_error(LibraryReportsCommon::get_wp_notification($message));
-                }
-                if (!$dimensions) {
-                    $dimensions = [$metadata['width'] ?? 0, $metadata['height'] ?? 0];
-                }
-                $error = self::image_dimensions_error($dimensions);
-                if ($error !== '') {
-                    wp_send_json_error(LibraryReportsCommon::get_wp_notification("Фотография №$img. $error"));
-                }
-                $previewImg = wp_get_attachment_image_url($img, 'medium');
-                $fullImg = wp_get_attachment_image_url($img, 'full');
-                $image_urls[] = $fullImg;
-                $image_ids[] = (int) $img;
-                $alt = $post_title;
-                $imagesHtml .= sprintf(
-                    self::GALLERY_IMAGE_HTML,
-                    $fullImg,
-                    $previewImg,
-                    $alt,
-                    $img
-                );
-            }
+        $columns = min(self::MAX_IMAGES_IN_GALLERY_ROW, count($images));
+        return [
+            'html' => sprintf(self::GALLERY_HTML, $columns, $html),
+            'images' => $images
+        ];
+    }
 
-            if ($imagesHtml != '') {
-                $rows = self::MAX_IMAGES_IN_GALLERY_ROW;
-                if ($rows > count($restImages)) $rows = count($restImages);
-                $imagesHtml = sprintf(
-                    self::GALLERY_HTML,
-                    $rows,
-                    $imagesHtml
-                );
-                $post_content .= $imagesHtml;
-            }
-        }
-
-        $selected = array_filter(self::PUBLICATIONS, static fn($field) => ($_POST[$field] ?? '') === '1', ARRAY_FILTER_USE_KEY);
-        $publishers = $selected;
+    private static function prepare_publications(array $input, array $event, int $image_count)
+    {
+        $selected = array_filter(
+            self::PUBLICATIONS,
+            static fn($field) => ($input[$field] ?? '') === '1',
+            ARRAY_FILTER_USE_KEY
+        );
         $publication_errors = [];
-        foreach ($publishers as $field => [, , $check_action]) {
-            if ($scheduled_at && $field === 'duplicateInTelegram') {
+        foreach ($selected as $field => [, , $check_action]) {
+            if ($event['scheduled_at'] && $field === 'duplicateInTelegram') {
                 continue; // Check Telegram when the queue delivers the post.
             }
             $connection = LibraryReportsSettings::check_saved_publication($check_action);
             if (is_wp_error($connection)) {
                 $publication_errors[$field] = $connection;
-                unset($publishers[$field]);
             }
         }
-        $publication_title = ($_POST['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($post_title);
-        $publication_description = wp_unslash($event_description);
+        $publication_title = ($input['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($event['title']);
+        $publication_description = wp_unslash($event['description']);
         $publication_footer = '';
-        if ($selected && ($_POST['includePublicationFooter'] ?? '1') === '1') {
-            $footer = $_POST['publicationFooter'] ?? null;
+        if ($selected && ($input['includePublicationFooter'] ?? '1') === '1') {
+            $footer = $input['publicationFooter'] ?? null;
             $publication_footer = LibraryReportsSettings::sanitize_publication_footer(
                 $footer === null ? LibraryReportsSettings::get_publication_footer() : wp_unslash($footer)
             );
         }
-        $image_count = count($image_urls);
-        $needs_max_gallery = isset($publishers['duplicateInMax']) && $image_count > LibraryReportsMax::MAX_ATTACHMENTS;
 
-        $use_custom_description = ($_POST['useMessengerDescription'] ?? '') === '1';
+        $use_custom_description = ($input['useMessengerDescription'] ?? '') === '1';
         if ($selected && $use_custom_description) {
-            $custom_description = $_POST['messengerDescription'] ?? '';
+            $custom_description = $input['messengerDescription'] ?? '';
             $publication_description = is_string($custom_description) ? wp_unslash($custom_description) : '';
             $plain_description = html_entity_decode(wp_strip_all_tags($publication_description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
             if (!preg_match('/[^\s\p{Z}]/u', $plain_description)) {
-                self::messenger_description_error('Заполните поле «Описание для кросспостинга».');
+                return new WP_Error('messenger_description', 'Заполните поле «Описание для кросспостинга».');
             }
         }
 
+        $publishers = array_diff_key($selected, $publication_errors);
         if (isset($publishers['duplicateInMax']) || isset($publishers['duplicateInTelegram'])) {
+            $needs_max_gallery = isset($publishers['duplicateInMax']) && $image_count > LibraryReportsMax::MAX_ATTACHMENTS;
             // Reserve enough room for a short gallery link before WordPress assigns the post ID.
             $validation = LibraryReportsMax::prepare_event_text(
                 $publication_title,
@@ -401,7 +449,7 @@ class LibraryReportsAddEvent
             );
             if (is_wp_error($validation)) {
                 if ($validation->get_error_code() !== 'max_text_too_long') {
-                    wp_send_json_error(LibraryReportsCommon::get_wp_notification(esc_html($validation->get_error_message())));
+                    return $validation;
                 }
                 $limit = LibraryReportsMax::MAX_TEXT_LENGTH;
                 $message = $use_custom_description
@@ -410,59 +458,71 @@ class LibraryReportsAddEvent
                 if ($publication_footer !== '') {
                     $message .= ' Можно также сократить или отключить текст в конце публикации.';
                 }
-                self::messenger_description_error($message);
+                return new WP_Error('messenger_description', $message);
             }
         }
 
-        $optLibs = json_decode(get_option(LibraryReportsSettings::SETTINGS_OPT_LIBRARIES));
+        return [
+            'selected' => $selected,
+            'errors' => $publication_errors,
+            'title' => $publication_title,
+            'description' => $publication_description,
+            'footer' => $publication_footer
+        ];
+    }
+
+    private static function event_post_data(array $event, array $gallery): array
+    {
+        $libraries = json_decode(get_option(LibraryReportsSettings::SETTINGS_OPT_LIBRARIES));
         $category = '1'; // без рубрики
-        foreach ($optLibs as $lib) {
+        foreach ($libraries as $lib) {
             if (
-                $lib->id == $_POST['library']
+                $lib->id == $event['library']
                 && category_exists((int)$lib->category)
             )
                 $category = (int)$lib->category;
         }
 
-        $post_data = [
-            'post_title'    => $post_title,
-            'post_content'  => $post_content,
+        return [
+            'post_title'    => $event['title'],
+            'post_content'  => $event['description'] . $gallery['html'],
             'post_type'     => 'post',
-            'post_date'     => $post_date,
-            'post_date_gmt' => gmdate('Y-m-d H:i:s', $timestamp),
-            'post_status'   => $scheduled_at ? 'future' : 'publish',
+            'post_date'     => $event['post_date'],
+            'post_date_gmt' => gmdate('Y-m-d H:i:s', $event['timestamp']),
+            'post_status'   => $event['scheduled_at'] ? 'future' : 'publish',
             'post_category' => [$category],
-            'meta_input'    => $meta_input
+            'meta_input'    => ['_thumbnail_id' => array_key_first($gallery['images'])]
         ];
+    }
 
-        $result = self::insert_event($post_data, $scheduled_at);
-        if (is_wp_error($result) || !$result)
-            wp_send_json_error(
-                LibraryReportsCommon::get_wp_notification("Ошибка вставки записи")
-            );
-        $permalink = $scheduled_at ? get_preview_post_link($result) : get_post_permalink($result);
+    private static function publish_to_channels(int $post_id, array $publications, array $gallery, int $scheduled_at)
+    {
+        $permalink = $scheduled_at ? get_preview_post_link($post_id) : get_post_permalink($post_id);
         $link = esc_url($permalink);
         $notification = $scheduled_at
             ? "Мероприятие запланировано. <a href='$link'>Предпросмотр</a>"
             : "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
+        $image_count = count($gallery['images']);
         $publication_failed = false;
         $retries = [];
-        foreach ($selected as $field => [$publisher, $channel]) {
+        foreach ($publications['selected'] as $field => [$publisher, $channel]) {
             $payload = [
-                'title' => $publication_title,
-                'description' => $publication_description,
-                'images' => $publisher === LibraryReportsVk::class ? $image_ids : $image_urls,
-                'footer' => $publication_footer,
+                'title' => $publications['title'],
+                'description' => $publications['description'],
+                'images' => $publisher === LibraryReportsVk::class
+                    ? array_keys($gallery['images'])
+                    : array_values($gallery['images']),
+                'footer' => $publications['footer'],
                 'scheduled_at' => $scheduled_at
             ];
             if ($scheduled_at && $publisher === LibraryReportsMax::class) {
                 $payload['idempotency_key'] = wp_generate_uuid4();
             }
-            $publication = $publication_errors[$field] ?? self::publish_event($result, $publisher, $payload);
+            $publication = $publications['errors'][$field] ?? self::publish_event($post_id, $publisher, $payload);
             if (is_wp_error($publication)) {
                 $publication_failed = true;
                 $state = ['status' => 'failed', 'attempt' => 0, 'payload' => $payload];
-                if (add_post_meta($result, self::PUBLICATION_META_PREFIX . $field, wp_slash($state), true)) {
+                if (add_post_meta($post_id, self::PUBLICATION_META_PREFIX . $field, wp_slash($state), true)) {
                     $retries[] = ['field' => $field, 'channel' => $channel, 'error' => $publication->get_error_message()];
                 } else {
                     $notification .= '<br>' . esc_html($publication->get_error_message())
@@ -480,14 +540,14 @@ class LibraryReportsAddEvent
 
         $notice = LibraryReportsCommon::get_wp_notification($notification, $publication_failed);
         if ($retries) {
-            wp_send_json_success([
+            return [
                 'notice' => $notice,
-                'postId' => $result,
-                'retryNonce' => wp_create_nonce(self::RETRY_PUBLICATION_ACTION . '_' . $result),
+                'postId' => $post_id,
+                'retryNonce' => wp_create_nonce(self::RETRY_PUBLICATION_ACTION . '_' . $post_id),
                 'publicationRetries' => $retries
-            ]);
+            ];
         }
-        wp_send_json_success($notice);
+        return $notice;
     }
 
     private static function insert_event(array $post_data, int $scheduled_at)
@@ -631,14 +691,6 @@ class LibraryReportsAddEvent
             );
         }
         return $message;
-    }
-
-    private static function messenger_description_error(string $message)
-    {
-        wp_send_json_error([
-            'notice' => LibraryReportsCommon::get_wp_notification(esc_html($message)),
-            'showMessengerDescription' => true
-        ]);
     }
 
     public static function limit_upload_size(int $bytes): int
