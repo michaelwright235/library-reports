@@ -119,13 +119,20 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    const maxImageBytes = Number(document.getElementById('library-reports-add-event-form').dataset.maxImageBytes);
+    const imageLimits = document.getElementById('library-reports-add-event-form').dataset;
 
     function exceedsImageLimit(selection) {
-        const oversized = selection.find(attachment => attachment.get('filesizeInBytes') > maxImageBytes);
+        const oversized = selection.find(attachment => {
+            const width = attachment.get('width');
+            const height = attachment.get('height');
+            return attachment.get('filesizeInBytes') > Number(imageLimits.maxImageBytes)
+                || Math.max(width, height) > Number(imageLimits.maxImageSide)
+                || Math.max(width, height) > Number(imageLimits.maxImageRatio) * Math.min(width, height);
+        });
         if (!oversized) return false;
 
-        alert('Файл «' + oversized.get('filename') + '» превышает 5 МБ. Выберите файл меньшего размера.');
+        alert('Проверьте файл «' + oversized.get('filename') + '». Допустимо до 5 МБ, '
+            + 'до 5000 пикселей по каждой стороне и соотношение сторон до 20:1.');
         return true;
     }
 

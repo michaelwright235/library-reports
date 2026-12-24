@@ -3,6 +3,8 @@
 class LibraryReportsAddEvent
 {
     const PAGE_NAME = 'library-reports-add-event';
+    const MAX_IMAGE_SIDE = 5000;
+    const MAX_IMAGE_RATIO = 20;
     const MAX_IMAGE_BYTES = 5 * MB_IN_BYTES;
     const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
@@ -71,6 +73,8 @@ class LibraryReportsAddEvent
             <div id="lr_notifications"></div>
             <div id="lr-publication-retries"></div>
             <form action="<?php echo admin_url('admin.php'); ?>" method="post" id="library-reports-add-event-form"
+                data-max-image-side="<?php echo esc_attr(self::MAX_IMAGE_SIDE); ?>"
+                data-max-image-ratio="<?php echo esc_attr(self::MAX_IMAGE_RATIO); ?>"
                 data-max-image-bytes="<?php echo esc_attr(self::MAX_IMAGE_BYTES); ?>"
                 data-publication-check-action="<?php echo esc_attr(self::CHECK_PUBLICATION_ACTION); ?>"
                 data-publication-retry-action="<?php echo esc_attr(self::RETRY_PUBLICATION_ACTION); ?>">
@@ -126,7 +130,7 @@ class LibraryReportsAddEvent
                         <td>
                             <input type="hidden" name="mainImageId" id="mainImageId" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображение" id="mainImageBtn" />
-                            <p class="description">До 5 МБ на каждую фотографию, включая снимки галереи.</p>
+                            <p class="description">Для каждой фотографии, включая снимки галереи, действуют ограничения до 5 МБ, до 5000 пикселей по каждой стороне и соотношение сторон до 20:1.</p>
                             <div id="mainImagePreview"></div>
                         </td>
                     </tr>
@@ -309,15 +313,21 @@ class LibraryReportsAddEvent
                 if (!$img || !wp_get_attachment_image($img)) continue;
                 $path = get_attached_file((int) $img);
                 $size = $path ? wp_filesize($path) : 0;
-                if (!$size) {
-                    $metadata = wp_get_attachment_metadata((int) $img);
-                    $size = (int) ($metadata['filesize'] ?? 0);
-                }
+                $dimensions = $path ? wp_getimagesize($path) : false;
+                $metadata = (!$size || !$dimensions) ? wp_get_attachment_metadata($img) : [];
+                $size = $size ?: (int) ($metadata['filesize'] ?? 0);
                 if ($size <= 0 || $size > self::MAX_IMAGE_BYTES) {
                     $message = $size <= 0
                         ? "Не удалось определить размер фотографии №$img. Выберите другой файл."
                         : "Фотография №$img превышает 5 МБ. Выберите файл меньшего размера.";
                     wp_send_json_error(LibraryReportsCommon::get_wp_notification($message));
+                }
+                if (!$dimensions) {
+                    $dimensions = [$metadata['width'] ?? 0, $metadata['height'] ?? 0];
+                }
+                $error = self::image_dimensions_error($dimensions);
+                if ($error !== '') {
+                    wp_send_json_error(LibraryReportsCommon::get_wp_notification("Фотография №$img. $error"));
                 }
                 $previewImg = wp_get_attachment_image_url($img, 'medium');
                 $fullImg = wp_get_attachment_image_url($img, 'full');
@@ -642,10 +652,33 @@ class LibraryReportsAddEvent
         return $settings;
     }
 
+    private static function image_dimensions_error(array $dimensions): string
+    {
+        [$width, $height] = $dimensions;
+        if ($width <= 0 || $height <= 0) {
+            return 'Не удалось определить размеры изображения. Выберите другой файл.';
+        }
+        if (max($width, $height) > self::MAX_IMAGE_SIDE) {
+            return 'Ширина и высота изображения должны быть не больше 5000 пикселей каждая.';
+        }
+        if (max($width, $height) > self::MAX_IMAGE_RATIO * min($width, $height)) {
+            return 'Длинная сторона изображения может быть максимум в 20 раз больше короткой.';
+        }
+        return '';
+    }
+
     public static function check_media_upload(array $file): array
     {
-        if (($_POST['library_reports_event'] ?? '') === '1' && $file['size'] > self::MAX_IMAGE_BYTES) {
+        if (($_POST['library_reports_event'] ?? '') !== '1' || !empty($file['error'])) {
+            return $file;
+        }
+        if ($file['size'] > self::MAX_IMAGE_BYTES) {
             $file['error'] = 'Размер файла превышает 5 МБ. Выберите файл меньшего размера.';
+        } elseif (strpos($file['type'], 'image/') === 0) {
+            $error = self::image_dimensions_error(wp_getimagesize($file['tmp_name']) ?: [0, 0]);
+            if ($error !== '') {
+                $file['error'] = $error;
+            }
         }
         return $file;
     }
