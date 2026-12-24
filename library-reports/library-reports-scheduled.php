@@ -4,6 +4,7 @@ class LibraryReportsScheduled
 {
     const PAGE_NAME = 'library-reports-scheduled';
     const SEND_HOOK = 'library_reports_send_scheduled_telegram';
+    const REMOVE_ACTION = 'library_reports_remove_scheduled_telegram';
     const RETRY_ACTION = 'library_reports_retry_scheduled_telegram';
     const QUEUE_META = '_library_reports_telegram_queue';
 
@@ -131,6 +132,11 @@ class LibraryReportsScheduled
 ?>
         <div class="wrap">
             <h1>Отложенные публикации</h1>
+            <?php if (($_GET['removed'] ?? '') === '1') { ?>
+                <div class="notice notice-success is-dismissible"><p>Публикация удалена из очереди Telegram.</p></div>
+            <?php } elseif (($_GET['removed'] ?? '') === '0') { ?>
+                <div class="notice notice-warning"><p>Не удалось удалить публикацию. Проверьте текущий статус отправки.</p></div>
+            <?php } ?>
             <p>Очередь Telegram. После подтверждения отправки публикация исчезает из списка.</p>
             <?php if (!$queue->posts) { ?>
                 <p>В очереди Telegram нет публикаций.</p>
@@ -141,6 +147,7 @@ class LibraryReportsScheduled
                             <th scope="col">Мероприятие</th>
                             <th scope="col">Время отправки (<?php echo esc_html(wp_timezone_string()); ?>)</th>
                             <th scope="col">Статус</th>
+                            <th scope="col">Действия</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -169,14 +176,25 @@ class LibraryReportsScheduled
                                     <?php echo esc_html($status); ?>
                                     <?php if ($job['status'] === 'failed') { ?>
                                         <p><?php echo esc_html($job['error']); ?></p>
-                                        <?php if ($job['scheduled_at'] <= time()) { ?>
-                                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
-                                                <input type="hidden" name="action" value="<?php echo esc_attr(self::RETRY_ACTION); ?>">
-                                                <input type="hidden" name="post_id" value="<?php echo esc_attr($post->ID); ?>">
-                                                <?php wp_nonce_field(self::RETRY_ACTION . '_' . $post->ID, '_wpnonce', false); ?>
-                                                <button type="submit" class="button">Попробовать ещё раз</button>
-                                            </form>
-                                        <?php } ?>
+                                    <?php } ?>
+                                </td>
+                                <td>
+                                    <?php if ($job['status'] === 'failed' && $job['scheduled_at'] <= time()) { ?>
+                                        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                                            <input type="hidden" name="action" value="<?php echo esc_attr(self::RETRY_ACTION); ?>">
+                                            <input type="hidden" name="post_id" value="<?php echo esc_attr($post->ID); ?>">
+                                            <?php wp_nonce_field(self::RETRY_ACTION . '_' . $post->ID, '_wpnonce', false); ?>
+                                            <button type="submit" class="button">Попробовать ещё раз</button>
+                                        </form>
+                                    <?php } ?>
+                                    <?php if (in_array($job['status'], ['queued', 'failed'], true)) { ?>
+                                        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>"
+                                            onsubmit="return confirm('Удалить публикацию из очереди Telegram? Запись мероприятия на сайте сохранится.');">
+                                            <input type="hidden" name="action" value="<?php echo esc_attr(self::REMOVE_ACTION); ?>">
+                                            <input type="hidden" name="post_id" value="<?php echo esc_attr($post->ID); ?>">
+                                            <?php wp_nonce_field(self::REMOVE_ACTION . '_' . $post->ID, '_wpnonce', false); ?>
+                                            <button type="submit" class="button-link-delete">Удалить из очереди</button>
+                                        </form>
                                     <?php } ?>
                                 </td>
                             </tr>
@@ -194,15 +212,34 @@ class LibraryReportsScheduled
 <?php
     }
 
-    public static function retry(): void
+    private static function checked_post_id(string $action): int
     {
         $post_id = filter_var($_POST['post_id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $post = $post_id ? get_post($post_id) : null;
         if (!current_user_can('edit_posts') || !$post || $post->post_type !== 'post'
             || ((int) $post->post_author !== get_current_user_id() && !current_user_can('edit_post', $post_id))) {
-            wp_die('Нет доступа к повторной отправке этого мероприятия.', '', ['response' => 403]);
+            wp_die('Нет доступа к публикации этого мероприятия.', '', ['response' => 403]);
         }
-        check_admin_referer(self::RETRY_ACTION . '_' . $post_id);
+        check_admin_referer($action . '_' . $post_id);
+        return $post_id;
+    }
+
+    public static function remove(): void
+    {
+        $post_id = self::checked_post_id(self::REMOVE_ACTION);
+        $state = get_post_meta($post_id, self::QUEUE_META, true);
+        $removed = in_array($state['status'] ?? '', ['queued', 'failed'], true)
+            && delete_post_meta($post_id, self::QUEUE_META, wp_slash($state));
+        if ($removed) {
+            wp_clear_scheduled_hook(self::SEND_HOOK, [$post_id]);
+        }
+        wp_safe_redirect(add_query_arg('removed', (int) $removed, self::page_url()), 303);
+        exit;
+    }
+
+    public static function retry(): void
+    {
+        $post_id = self::checked_post_id(self::RETRY_ACTION);
         self::send($post_id, true);
         wp_safe_redirect(self::page_url(), 303);
         exit;
@@ -212,3 +249,4 @@ class LibraryReportsScheduled
 add_action('admin_menu', [LibraryReportsScheduled::class, 'create_menu']);
 add_action(LibraryReportsScheduled::SEND_HOOK, [LibraryReportsScheduled::class, 'send']);
 add_action('admin_post_' . LibraryReportsScheduled::RETRY_ACTION, [LibraryReportsScheduled::class, 'retry']);
+add_action('admin_post_' . LibraryReportsScheduled::REMOVE_ACTION, [LibraryReportsScheduled::class, 'remove']);
