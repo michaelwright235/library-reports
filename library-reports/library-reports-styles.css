@@ -102,3 +102,143 @@ table.library_export_result td {
     margin-top: 12px;
     text-align: right;
 }
+
+/* Добавление мероприятия */
+#lr-photo-count {
+    display: inline-block;
+    margin: 6px 0 6px 10px;
+    vertical-align: middle;
+}
+
+.lr-photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 200px));
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.lr-photo-grid:empty {
+    margin-top: 0;
+}
+
+@media (max-width: 600px) {
+    #library-reports-add-event-form > .form-table {
+        table-layout: fixed;
+    }
+
+    .lr-photo-grid {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr));
+        max-width: 412px;
+    }
+}
+
+.lr-photo-card {
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+}
+
+.lr-photo-open,
+.lr-photo-remove {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+}
+
+.lr-photo-open {
+    aspect-ratio: 4 / 3;
+    background: #e9ebed;
+    border-radius: 3px 3px 0 0;
+    overflow: hidden;
+}
+
+.lr-photo-open img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.lr-photo-remove {
+    min-height: 44px;
+    background: transparent;
+    color: #b32d2e;
+    font-size: 14px;
+}
+
+.lr-photo-remove:hover {
+    text-decoration: underline;
+}
+
+.lr-sortable .lr-photo-card {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+}
+
+.lr-sortable .lr-photo-open {
+    grid-column: 1 / -1;
+    cursor: grab;
+    user-select: none;
+}
+
+.lr-photo-handle {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #50575e;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.lr-photo-handle:hover {
+    color: #2271b1;
+}
+
+.lr-photo-card.lr-photo-dragging {
+    opacity: 0.5;
+}
+
+.lr-photo-card.lr-photo-target {
+    outline: 3px solid #2271b1;
+    outline-offset: 1px;
+}
+
+.lr-photo-card button:focus-visible {
+    outline: 2px solid #2271b1;
+    outline-offset: -2px;
+}
+
+#lr-photo-dialog {
+    box-sizing: border-box;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 12px;
+    border: 0;
+    border-radius: 6px;
+    background: #fff;
+    text-align: center;
+}
+
+#lr-photo-dialog::backdrop {
+    background: rgb(0 0 0 / 75%);
+}
+
+#lr-photo-dialog img {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 104px);
+    max-height: calc(100dvh - 104px);
+    object-fit: contain;
+}
+
+#lr-photo-dialog .button {
+    min-height: 44px;
+    margin-top: 12px;
+}

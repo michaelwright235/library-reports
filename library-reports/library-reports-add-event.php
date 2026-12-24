@@ -6,7 +6,6 @@ class LibraryReportsAddEvent
     const MAX_IMAGE_SIDE = 5000;
     const MAX_IMAGE_RATIO = 20;
     const MAX_IMAGE_BYTES = 5 * MB_IN_BYTES;
-    const GETIMAGE_ACTION = 'library_reports_get_image_action';
     const ADD_EVENT_ACTION = 'library_reports_add_event_action';
     const CHECK_PUBLICATION_ACTION = 'library_reports_check_event_publication';
     const RETRY_PUBLICATION_ACTION = 'library_reports_retry_event_publication';
@@ -52,16 +51,6 @@ class LibraryReportsAddEvent
     {
 ?>
         <style>
-            div#mainImagePreview,
-            div#restImagesPreview {
-                padding-top: 10px;
-            }
-
-            div#mainImagePreview img:not(:first-child),
-            div#restImagesPreview img:not(:first-child) {
-                padding-left: 10px;
-            }
-
             #datepicker {
                 background-color: #fff;
                 cursor: pointer;
@@ -138,7 +127,7 @@ class LibraryReportsAddEvent
                             <input type="hidden" name="mainImageId" id="mainImageId" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображение" id="mainImageBtn" />
                             <p class="description">Для каждой фотографии, включая снимки галереи, действуют ограничения до 5 МБ, до 5000 пикселей по каждой стороне и соотношение сторон до 20:1.</p>
-                            <div id="mainImagePreview"></div>
+                            <div id="mainImagePreview" class="lr-photo-grid"></div>
                         </td>
                     </tr>
                     <tr>
@@ -146,7 +135,8 @@ class LibraryReportsAddEvent
                         <td>
                             <input type="hidden" name="restImagesIds" id="restImagesIds" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображения" id="restImagesBtn" />
-                            <div id="restImagesPreview"></div>
+                            <span id="lr-photo-count" role="status">Выбрано: 0</span>
+                            <div id="restImagesPreview" class="lr-photo-grid"></div>
                         </td>
                     </tr>
                     <tr>
@@ -214,6 +204,12 @@ class LibraryReportsAddEvent
                 submit_button('Добавить мероприятие', 'primary', 'addEventBtn');
                 ?>
             </form>
+            <dialog id="lr-photo-dialog" aria-label="Просмотр фотографии">
+                <img alt="">
+                <form method="dialog">
+                    <button class="button" autofocus>Закрыть</button>
+                </form>
+            </dialog>
             <?php LibraryReportsCommon::render_emoji_picker(); ?>
         </div>
 <?php
@@ -227,20 +223,6 @@ class LibraryReportsAddEvent
             <button type="button" class="button">Попробовать ещё раз</button>
         </div>
     <?php
-    }
-
-    public static function ajax_get_image()
-    {
-        if (isset($_GET['id'])) {
-            $image = wp_get_attachment_image(filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT), 'medium', false, array('id' => 'myprefix-preview-image'));
-            $data = array(
-                'image'    => $image,
-            );
-            wp_send_json_success($data);
-        } else {
-            wp_send_json_error();
-        }
-        exit();
     }
 
     public static function ajax_check_publication()
@@ -762,7 +744,6 @@ if (isset($_GET['page']) && $_GET['page'] == LibraryReportsAddEvent::PAGE_NAME) 
 
 if (wp_doing_ajax()) {
     add_filter('wp_handle_upload_prefilter', [LibraryReportsAddEvent::class, 'check_media_upload']);
-    add_action('wp_ajax_' . LibraryReportsAddEvent::GETIMAGE_ACTION, array('LibraryReportsAddEvent', 'ajax_get_image'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::ADD_EVENT_ACTION, array('LibraryReportsAddEvent', 'ajax_add_event'));
     add_action('wp_ajax_' . LibraryReportsAddEvent::CHECK_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_check_publication']);
     add_action('wp_ajax_' . LibraryReportsAddEvent::RETRY_PUBLICATION_ACTION, [LibraryReportsAddEvent::class, 'ajax_retry_publication']);
