@@ -328,11 +328,6 @@ class LibraryReportsCommon
 
     public static function render_description_editor(string $id, string $content = '', bool $defer_init = false)
     {
-        $emoji_style = '';
-        if (is_readable(__DIR__ . '/' . self::APPLE_EMOJI_CSS)) {
-            $url = esc_url_raw(plugins_url(self::APPLE_EMOJI_CSS, __FILE__));
-            $emoji_style = "@import url('$url'); body { font-family: Georgia, 'Times New Roman', 'LR Apple Emoji', serif; }";
-        }
         wp_editor($content, $id, [
             'wpautop' => true,
             'media_buttons' => false,
@@ -341,7 +336,7 @@ class LibraryReportsCommon
             'editor_class' => 'lr-description-editor',
             'tinymce' => [
                 'selector' => '#' . $id,
-                'content_style' => $emoji_style,
+                'content_style' => "body { font-family: Georgia, 'Times New Roman', 'Apple Color Emoji', serif; }",
                 'wp_skip_init' => $defer_init,
                 'resize' => 'vertical',
                 'menubar' => false,
@@ -359,7 +354,11 @@ class LibraryReportsCommon
     ?>
         <dialog id="lr-emoji-dialog" aria-label="Выбор эмоджи"
                 <?php if (is_readable(__DIR__ . '/' . self::APPLE_EMOJI_CSS)) : ?>
-                    data-emoji-version="17"
+                    data-emoji-font="<?php echo esc_url(add_query_arg(
+                        'ver',
+                        (string) filemtime(__DIR__ . '/' . self::APPLE_EMOJI_CSS),
+                        plugins_url(self::APPLE_EMOJI_CSS, __FILE__)
+                    )); ?>"
                 <?php endif; ?>
             data-picker-url="<?php echo esc_url(plugins_url('vendor/emoji-picker-element/picker.js', __FILE__)); ?>">
             <p id="lr-emoji-status" role="status">Загрузка эмоджи…</p>
@@ -373,14 +372,6 @@ class LibraryReportsCommon
 
     public static function enqueue_description_editor_assets()
     {
-        if (is_readable(__DIR__ . '/' . self::APPLE_EMOJI_CSS)) {
-            wp_enqueue_style(
-                'library-reports-apple-emoji',
-                plugins_url(self::APPLE_EMOJI_CSS, __FILE__),
-                [],
-                (string) filemtime(__DIR__ . '/' . self::APPLE_EMOJI_CSS)
-            );
-        }
         wp_enqueue_style(
             'library-reports-style',
             plugins_url('library-reports-styles.css', __FILE__),

@@ -94,13 +94,13 @@ table.library_export_result td {
 }
 
 #lr-emoji-dialog emoji-picker {
-    --emoji-font-family: "LR Apple Emoji", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    --emoji-font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
     --width: min(340px, calc(100vw - 56px));
     --height: min(400px, calc(100vh - 100px));
 }
 
 textarea.lr-description-editor {
-    font-family: Consolas, Monaco, "LR Apple Emoji", monospace;
+    font-family: Consolas, Monaco, "Apple Color Emoji", monospace;
 }
 
 #lr-emoji-dialog form {
