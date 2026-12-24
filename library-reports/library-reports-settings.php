@@ -18,11 +18,6 @@ class LibraryReportsSettings
     const SETTINGS_OPT_TELEGRAM_API_ID = 'library_reports_telegram_api_id';
     const SETTINGS_OPT_TELEGRAM_API_HASH = 'library_reports_telegram_api_hash';
     const TELEGRAM_CHECK_ACTION = 'library_reports_check_telegram';
-    const SETTINGS_OPT_VK_GROUP_ID = 'library_reports_vk_group_id';
-    const SETTINGS_OPT_VK_ALBUM_ID = 'library_reports_vk_album_id';
-    const SETTINGS_OPT_VK_USER_TOKEN = 'library_reports_vk_user_token';
-    const SETTINGS_OPT_VK_GROUP_TOKEN = 'library_reports_vk_group_token';
-    const VK_CHECK_ACTION = 'library_reports_check_vk';
     const SETTINGS_IMPORT_ACTION = 'library_reports_import';
 
     public static function create_menu()
@@ -195,7 +190,12 @@ class LibraryReportsSettings
 
         self::register_publication_check(self::MAX_CHECK_ACTION, 'library-reports-max-section');
         self::register_publication_settings(self::TELEGRAM_CHECK_ACTION, 'Публикация в Telegram', self::telegram_fields());
-        self::register_publication_settings(self::VK_CHECK_ACTION, 'Публикация ВКонтакте', self::vk_fields());
+        add_settings_section(
+            'library-reports-vk-feed',
+            'Публикация ВКонтакте через RSS',
+            [LibraryReportsVkFeed::class, 'settings_info'],
+            self::SETTINGS_PAGE
+        );
     }
 
     private static function register_publication_settings(string $action, string $title, array $fields)
@@ -261,34 +261,6 @@ class LibraryReportsSettings
         ];
     }
 
-    private static function vk_fields(): array
-    {
-        return [
-            self::SETTINGS_OPT_VK_GROUP_ID => [
-                'ID сообщества ВКонтакте',
-                'sanitize_vk_group_id',
-                'Числовой ID сообщества. Например, для vk.com/club123456 укажите 123456.'
-            ],
-            self::SETTINGS_OPT_VK_ALBUM_ID => [
-                'ID альбома сообщества (необязательно)',
-                'sanitize_vk_album_id',
-                'Укажите ID альбома, чтобы сохранять фотографии сразу в нём. Для ссылки vk.com/album-123456_789012 ID альбома — 789012.'
-            ],
-            self::SETTINGS_OPT_VK_USER_TOKEN => [
-                'Токен пользователя ВКонтакте',
-                'sanitize_vk_user_token',
-                'Токен VK API с доступом к фотографиям (photos). Для публикации этим же токеном нужен доступ к стене (wall).',
-                'password'
-            ],
-            self::SETTINGS_OPT_VK_GROUP_TOKEN => [
-                'Токен сообщества ВКонтакте (необязательно)',
-                'sanitize_vk_group_token',
-                'Укажите ключ этого сообщества с доступом к стене, если вы используете отдельный токен для публикации.',
-                'password'
-            ]
-        ];
-    }
-
     private static function max_fields(): array
     {
         return [
@@ -338,24 +310,11 @@ class LibraryReportsSettings
         wp_send_json_success('Подключение работает. У бота есть право публиковать сообщения в канале.');
     }
 
-    public static function ajax_check_vk()
-    {
-        $values = self::read_publication_check_fields(self::VK_CHECK_ACTION, self::vk_fields());
-        $result = self::check_publication(self::VK_CHECK_ACTION, $values);
-        if (is_wp_error($result)) {
-            wp_send_json_error($result->get_error_message());
-        }
-        wp_send_json_success($values[self::SETTINGS_OPT_VK_ALBUM_ID] !== ''
-            ? 'Сообщество найдено, VK API выдал адрес загрузки фото в альбом.'
-            : 'Сообщество найдено, VK API выдал адрес загрузки фото.');
-    }
-
     public static function check_saved_publication(string $action, bool $refresh = false)
     {
         $fields = match ($action) {
             self::MAX_CHECK_ACTION => self::max_fields(),
-            self::TELEGRAM_CHECK_ACTION => self::telegram_fields(),
-            self::VK_CHECK_ACTION => self::vk_fields()
+            self::TELEGRAM_CHECK_ACTION => self::telegram_fields()
         };
         $values = [];
         foreach ($fields as $option => [, $sanitize]) {
@@ -390,51 +349,8 @@ class LibraryReportsSettings
                 $values[self::SETTINGS_OPT_TELEGRAM_PROXY],
                 $values[self::SETTINGS_OPT_TELEGRAM_API_ID],
                 $values[self::SETTINGS_OPT_TELEGRAM_API_HASH]
-            ),
-            self::VK_CHECK_ACTION => LibraryReportsVk::check_connection(
-                $values[self::SETTINGS_OPT_VK_GROUP_ID],
-                $values[self::SETTINGS_OPT_VK_USER_TOKEN],
-                $values[self::SETTINGS_OPT_VK_GROUP_TOKEN],
-                $values[self::SETTINGS_OPT_VK_ALBUM_ID]
             )
         };
-    }
-
-    public static function sanitize_vk_group_id($value, bool $checking = false)
-    {
-        $value = is_string($value) ? trim($value) : '';
-        if ($value !== '' && !preg_match('/\A-?[1-9][0-9]{0,18}\z/', $value)) {
-            return self::publication_setting_error(self::SETTINGS_OPT_VK_GROUP_ID, 'Введите числовой ID сообщества ВКонтакте.', $checking);
-        }
-        return ltrim($value, '-');
-    }
-
-    public static function sanitize_vk_user_token($value, bool $checking = false)
-    {
-        return self::sanitize_vk_token($value, self::SETTINGS_OPT_VK_USER_TOKEN, $checking);
-    }
-
-    public static function sanitize_vk_album_id($value, bool $checking = false)
-    {
-        $value = is_string($value) ? trim($value) : '';
-        if ($value !== '' && !preg_match('/\A[1-9][0-9]{0,18}\z/', $value)) {
-            return self::publication_setting_error(self::SETTINGS_OPT_VK_ALBUM_ID, 'Введите числовой ID альбома сообщества ВКонтакте.', $checking);
-        }
-        return $value;
-    }
-
-    public static function sanitize_vk_group_token($value, bool $checking = false)
-    {
-        return self::sanitize_vk_token($value, self::SETTINGS_OPT_VK_GROUP_TOKEN, $checking);
-    }
-
-    private static function sanitize_vk_token(#[\SensitiveParameter] $value, string $option, bool $checking)
-    {
-        $value = is_string($value) ? trim($value) : '';
-        if ($value !== '' && !preg_match('/\A[A-Za-z0-9_.-]+\z/', $value)) {
-            return self::publication_setting_error($option, 'Введите токен ВКонтакте из значения access_token.', $checking);
-        }
-        return $value;
     }
 
     public static function sanitize_telegram_token($value, bool $checking = false)
@@ -721,7 +637,6 @@ add_action('admin_menu', array('LibraryReportsSettings', 'create_menu'));
 add_action('admin_init', array('LibraryReportsSettings', 'init_settings'));
 add_action('wp_ajax_' . LibraryReportsSettings::MAX_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_max']);
 add_action('wp_ajax_' . LibraryReportsSettings::TELEGRAM_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_telegram']);
-add_action('wp_ajax_' . LibraryReportsSettings::VK_CHECK_ACTION, [LibraryReportsSettings::class, 'ajax_check_vk']);
 
 add_action('admin_post_' . LibraryReportsSettings::SETTINGS_IMPORT_ACTION, function () {
     if (count($_FILES) === 1 && $_FILES['importReportsFile']) {

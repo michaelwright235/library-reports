@@ -12,8 +12,7 @@ class LibraryReportsAddEvent
     const PUBLICATION_META_PREFIX = '_library_reports_publication_';
     const PUBLICATIONS = [
         'duplicateInMax' => [LibraryReportsMax::class, 'MAX', LibraryReportsSettings::MAX_CHECK_ACTION],
-        'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram', LibraryReportsSettings::TELEGRAM_CHECK_ACTION],
-        'duplicateInVk' => [LibraryReportsVk::class, 'ВКонтакте', LibraryReportsSettings::VK_CHECK_ACTION]
+        'duplicateInTelegram' => [LibraryReportsTelegram::class, 'Telegram', LibraryReportsSettings::TELEGRAM_CHECK_ACTION]
     ];
 
     const GALLERY_HTML = <<<EOF
@@ -126,7 +125,7 @@ class LibraryReportsAddEvent
                         <td>
                             <input type="hidden" name="mainImageId" id="mainImageId" value="" />
                             <input type='button' class="button-primary" value="Выбрать изображение" id="mainImageBtn" />
-                            <p class="description">Для каждой фотографии, включая снимки галереи, действуют ограничения до 5 МБ, до 5000 пикселей по каждой стороне и соотношение сторон до 20:1.</p>
+                            <p class="description">Для каждой фотографии действует ограничения до 5 МБ, до 5000 пикселей по каждой стороне.</p>
                             <div id="mainImagePreview" class="lr-photo-grid"></div>
                         </td>
                     </tr>
@@ -165,11 +164,13 @@ class LibraryReportsAddEvent
                         <th scope="row">Публикация ВКонтакте</th>
                         <td>
                             <label for="duplicateInVk">
-                                <input type="checkbox" name="duplicateInVk" id="duplicateInVk" value="1" disabled
-                                    data-publication aria-describedby="duplicateInVk-status" />
-                                Дублировать мероприятие на стене сообщества ВКонтакте
+                                <input type="checkbox" name="duplicateInVk" id="duplicateInVk" value="1" checked
+                                    aria-describedby="duplicateInVk-status" />
+                                Дублировать мероприятие в ленту ВКонтакте
                             </label>
-                            <?php self::render_publication_check_status('duplicateInVk'); ?>
+                            <p id="duplicateInVk-status" class="description">
+                                ВКонтакте опубликует статью в течение часа после публикации на сайте.
+                            </p>
                         </td>
                     </tr>
                     <tr>
@@ -178,7 +179,7 @@ class LibraryReportsAddEvent
                             <input type="hidden" name="includeMessengerTitle" value="0" />
                             <label for="includeMessengerTitle">
                                 <input type="checkbox" name="includeMessengerTitle" id="includeMessengerTitle" value="1" checked />
-                                Добавлять название мероприятия в MAX, Telegram и ВКонтакте
+                                Добавлять название мероприятия в MAX и Telegram
                             </label>
                         </td>
                     </tr>
@@ -270,7 +271,7 @@ class LibraryReportsAddEvent
             wp_send_json_error($notice);
         }
 
-        $post_data = self::event_post_data($event, $gallery);
+        $post_data = self::event_post_data($event, $gallery, $publications);
         $post_id = self::insert_event($post_data, $event['scheduled_at']);
         if (is_wp_error($post_id) || !$post_id) {
             wp_send_json_error(LibraryReportsCommon::get_wp_notification('Ошибка вставки записи'));
@@ -388,6 +389,7 @@ class LibraryReportsAddEvent
             static fn($field) => ($input[$field] ?? '') === '1',
             ARRAY_FILTER_USE_KEY
         );
+        $include_vk = ($input['duplicateInVk'] ?? '') === '1';
         $publication_errors = [];
         foreach ($selected as $field => [, , $check_action]) {
             if ($event['scheduled_at'] && $field === 'duplicateInTelegram') {
@@ -401,7 +403,7 @@ class LibraryReportsAddEvent
         $publication_title = ($input['includeMessengerTitle'] ?? '1') === '0' ? null : wp_unslash($event['title']);
         $publication_description = wp_unslash($event['description']);
         $publication_footer = '';
-        if ($selected && ($input['includePublicationFooter'] ?? '1') === '1') {
+        if (($selected || $include_vk) && ($input['includePublicationFooter'] ?? '1') === '1') {
             $footer = $input['publicationFooter'] ?? null;
             $publication_footer = LibraryReportsSettings::sanitize_publication_footer(
                 $footer === null ? LibraryReportsSettings::get_publication_footer() : wp_unslash($footer)
@@ -409,7 +411,7 @@ class LibraryReportsAddEvent
         }
 
         $use_custom_description = ($input['useMessengerDescription'] ?? '') === '1';
-        if ($selected && $use_custom_description) {
+        if (($selected || $include_vk) && $use_custom_description) {
             $custom_description = $input['messengerDescription'] ?? '';
             $publication_description = is_string($custom_description) ? wp_unslash($custom_description) : '';
             $plain_description = html_entity_decode(wp_strip_all_tags($publication_description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -446,6 +448,7 @@ class LibraryReportsAddEvent
 
         return [
             'selected' => $selected,
+            'include_vk' => $include_vk,
             'errors' => $publication_errors,
             'title' => $publication_title,
             'description' => $publication_description,
@@ -453,7 +456,7 @@ class LibraryReportsAddEvent
         ];
     }
 
-    private static function event_post_data(array $event, array $gallery): array
+    private static function event_post_data(array $event, array $gallery, array $publications): array
     {
         $libraries = json_decode(get_option(LibraryReportsSettings::SETTINGS_OPT_LIBRARIES));
         $category = '1'; // без рубрики
@@ -465,6 +468,15 @@ class LibraryReportsAddEvent
                 $category = (int)$lib->category;
         }
 
+        $meta = ['_thumbnail_id' => array_key_first($gallery['images'])];
+        if ($publications['include_vk']) {
+            $meta[LibraryReportsVkFeed::META_KEY] = wp_slash([
+                'description' => wp_kses_post($publications['description']),
+                'footer' => $publications['footer'],
+                'images' => array_keys($gallery['images'])
+            ]);
+        }
+
         return [
             'post_title'    => $event['title'],
             'post_content'  => $event['description'] . $gallery['html'],
@@ -473,7 +485,7 @@ class LibraryReportsAddEvent
             'post_date_gmt' => gmdate('Y-m-d H:i:s', $event['timestamp']),
             'post_status'   => $event['scheduled_at'] ? 'future' : 'publish',
             'post_category' => [$category],
-            'meta_input'    => ['_thumbnail_id' => array_key_first($gallery['images'])]
+            'meta_input'    => $meta
         ];
     }
 
@@ -485,15 +497,18 @@ class LibraryReportsAddEvent
             ? "Мероприятие запланировано. <a href='$link'>Предпросмотр</a>"
             : "Мероприятие добавлено. <a href='$link'>Посмотреть</a>";
         $image_count = count($gallery['images']);
+        if ($publications['include_vk']) {
+            $notification .= $scheduled_at
+                ? '<br>Мероприятие появится в ленте ВКонтакте в течение часа после публикации на сайте.'
+                : '<br>Мероприятие добавлено в ленту ВКонтакте, оно появится в течение часа.';
+        }
         $publication_failed = false;
         $retries = [];
         foreach ($publications['selected'] as $field => [$publisher, $channel]) {
             $payload = [
                 'title' => $publications['title'],
                 'description' => $publications['description'],
-                'images' => $publisher === LibraryReportsVk::class
-                    ? array_keys($gallery['images'])
-                    : array_values($gallery['images']),
+                'images' => array_values($gallery['images']),
                 'footer' => $publications['footer'],
                 'scheduled_at' => $scheduled_at
             ];
@@ -656,9 +671,7 @@ class LibraryReportsAddEvent
     private static function publication_success_message(string $field, int $image_count, int $scheduled_at = 0): string
     {
         [$publisher, $channel] = self::PUBLICATIONS[$field];
-        $message = $publisher === LibraryReportsVk::class
-            ? 'Мероприятие опубликовано на стене сообщества ВКонтакте.'
-            : "Мероприятие опубликовано в канале $channel.";
+        $message = "Мероприятие опубликовано в канале $channel.";
         if ($scheduled_at) {
             $message = $field === 'duplicateInTelegram'
                 ? 'Публикация добавлена в очередь Telegram.'

@@ -48,7 +48,7 @@ document.addEventListener("DOMContentLoaded", () => {
             && `${eventDate.value}T${eventTime.value}` > currentDateTime;
         addEventBtn.value = scheduled ? "Запланировать мероприятие" : "Добавить мероприятие";
         if (scheduled) {
-            scheduleStatus.textContent = "Отложенная публикация. Запись на сайте и посты на выбранных площадках будут запланированы на указанное время.";
+            scheduleStatus.textContent = "Отложенная публикация. Запись на сайте и посты в MAX и Telegram будут запланированы на указанное время. ВКонтакте проверяет RSS по своему расписанию.";
         } else if (!eventTime.value && eventDate.value > currentDateTime.slice(0, 10)) {
             scheduleStatus.textContent = "Выберите время отложенной публикации.";
         } else {
